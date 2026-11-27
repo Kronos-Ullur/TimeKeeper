@@ -199,6 +199,7 @@ public sealed class WorkItemService(IKronosStore store, IConnectorFactory factor
         Project = r.Project,
         Status = r.Status,
         Url = r.Url,
+        Reference = r.Reference,
     };
 }
 

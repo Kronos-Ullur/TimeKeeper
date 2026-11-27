@@ -71,7 +71,7 @@ public partial class App : Application
             new TodayViewModel(store, entries, _timer, new WorkItemPickerViewModel(workItems, store), clock),
             new HistoryViewModel(store, entries, clock),
             new MeetingsViewModel(store, meetings, new WorkItemPickerViewModel(workItems, store), clock),
-            new ConnectorsViewModel(store, factory, sync),
+            new ConnectorsViewModel(store, factory, sync, http),
             microsoft365,
             new SettingsViewModel(store));
 

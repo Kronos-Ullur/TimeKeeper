@@ -63,6 +63,14 @@ Si le tenant interdit le consentement utilisateur, un administrateur peut accord
 - **Jira Cloud** : e-mail + jeton d'API ; le temps est envoyé en *worklog*.
 - **Azure DevOps** : PAT (Work Items Read & Write) ; ajout au champ *Completed Work* (déduit de *Remaining Work*)
   + commentaire dans l'historique. Si le processus n'a pas ces champs, seul le commentaire est ajouté.
+- **Kantree** : clé d'API personnelle ; espaces indiqués par leur ID. L'API publique n'a pas de saisie de temps :
+  Kronos commente la carte (durée, date, commentaire) et cumule les heures dans un champ numérique si vous en
+  indiquez un (ex. « Temps passé »). Les cartes non terminées des espaces sont proposées (pas de filtre « assignées à moi »
+  documenté dans l'API).
+- **Zoho Projects** : OAuth « Self Client » (console API Zoho du bon centre de données) — Client ID, Client Secret et
+  un code généré avec les scopes `ZohoProjects.portals.READ, projects.READ, tasks.READ, tasks.CREATE, timesheets.CREATE`,
+  échangé par Kronos contre un jeton de rafraîchissement chiffré. Tâches « Mes tâches » du portail ; le temps est
+  enregistré en *time log* (`hh:mm`, facturable ou non).
 
 Les jetons sont chiffrés avec DPAPI (compte Windows courant). Ajouter un outil (Kantree, Zoho…) =
 implémenter `IProjectConnector` et l'enregistrer dans `ConnectorFactory`.

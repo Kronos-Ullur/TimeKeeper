@@ -52,6 +52,10 @@ public sealed class SqliteKronosStore : IKronosStore
         AddColumnIfMissing(c, "meetings", "external_id", "TEXT NULL");
         AddColumnIfMissing(c, "meetings", "source", "INTEGER NOT NULL DEFAULT 0");
         Exec(c, "CREATE INDEX IF NOT EXISTS ix_meetings_external ON meetings(external_id)");
+
+        // v3 : connecteurs Kantree / Zoho
+        AddColumnIfMissing(c, "connectors", "options", "TEXT NOT NULL DEFAULT ''");
+        AddColumnIfMissing(c, "work_items", "reference", "TEXT NULL");
     }
 
     private static void AddColumnIfMissing(SqliteConnection c, string table, string column, string definition)
@@ -113,7 +117,7 @@ public sealed class SqliteKronosStore : IKronosStore
                 ReadWorkItem, ("$l", limit));
         return QueryAsync("""
             SELECT * FROM work_items
-            WHERE external_id LIKE $t OR title LIKE $t OR project LIKE $t
+            WHERE external_id LIKE $t OR title LIKE $t OR project LIKE $t OR reference LIKE $t
             ORDER BY last_used IS NULL, last_used DESC, title LIMIT $l
             """, ReadWorkItem, ("$t", $"%{text.Trim()}%"), ("$l", limit));
     }
@@ -128,12 +132,13 @@ public sealed class SqliteKronosStore : IKronosStore
         foreach (var w in items)
         {
             await using var cmd = Command(c, """
-                INSERT INTO work_items VALUES ($k,$c,$e,$t,$p,$s,$u,$lu)
+                INSERT INTO work_items (key, connector_id, external_id, title, project, status, url, last_used, reference)
+                VALUES ($k,$c,$e,$t,$p,$s,$u,$lu,$r)
                 ON CONFLICT(key) DO UPDATE SET title=$t, project=$p, status=$s, url=$u,
-                    last_used = COALESCE($lu, work_items.last_used)
+                    last_used = COALESCE($lu, work_items.last_used), reference = COALESCE($r, work_items.reference)
                 """,
                 ("$k", w.Key), ("$c", w.ConnectorId.ToString()), ("$e", w.ExternalId), ("$t", w.Title),
-                ("$p", w.Project), ("$s", w.Status), ("$u", w.Url), ("$lu", T(w.LastUsed)));
+                ("$p", w.Project), ("$s", w.Status), ("$u", w.Url), ("$lu", T(w.LastUsed)), ("$r", w.Reference));
             cmd.Transaction = tx;
             await cmd.ExecuteNonQueryAsync();
         }
@@ -159,12 +164,13 @@ public sealed class SqliteKronosStore : IKronosStore
         Status = r.GetString(5),
         Url = r.GetString(6),
         LastUsed = ParseT(r, 7),
+        Reference = r.IsDBNull(8) ? null : r.GetString(8),
     };
 
     // ---------- Connecteurs ----------
 
     public Task<IReadOnlyList<ConnectorConfig>> GetConnectorsAsync() =>
-        QueryAsync("SELECT * FROM connectors ORDER BY name", r => new ConnectorConfig
+        QueryAsync("SELECT id, name, kind, base_url, project, user_name, secret, work_item_type, enabled, options FROM connectors ORDER BY name", r => new ConnectorConfig
         {
             Id = Guid.Parse(r.GetString(0)),
             Name = r.GetString(1),
@@ -175,17 +181,32 @@ public sealed class SqliteKronosStore : IKronosStore
             Secret = _protector.Unprotect(r.GetString(6)),
             DefaultWorkItemType = r.GetString(7),
             Enabled = r.GetInt32(8) == 1,
+            Options = ReadOptions(_protector.Unprotect(r.GetString(9))),
         });
 
+    private static Dictionary<string, string> ReadOptions(string json)
+    {
+        var options = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(json)) return options;
+        try
+        {
+            foreach (var (k, v) in JsonSerializer.Deserialize<Dictionary<string, string>>(json) ?? []) options[k] = v;
+        }
+        catch (JsonException) { }
+        return options;
+    }
+
     public Task SaveConnectorAsync(ConnectorConfig c) => ExecAsync("""
-        INSERT INTO connectors VALUES ($id,$n,$k,$u,$p,$un,$s,$t,$e)
+        INSERT INTO connectors (id, name, kind, base_url, project, user_name, secret, work_item_type, enabled, options)
+        VALUES ($id,$n,$k,$u,$p,$un,$s,$t,$e,$o)
         ON CONFLICT(id) DO UPDATE SET name=$n, kind=$k, base_url=$u, project=$p, user_name=$un, secret=$s,
-            work_item_type=$t, enabled=$e
+            work_item_type=$t, enabled=$e, options=$o
         """,
         ("$id", c.Id.ToString()), ("$n", c.Name), ("$k", (int)c.Kind), ("$u", c.BaseUrl.Trim().TrimEnd('/')),
         ("$p", c.Project.Trim()), ("$un", c.UserName.Trim()), ("$s", _protector.Protect(c.Secret)),
         ("$t", string.IsNullOrWhiteSpace(c.DefaultWorkItemType) ? "Task" : c.DefaultWorkItemType.Trim()),
-        ("$e", c.Enabled ? 1 : 0));
+        ("$e", c.Enabled ? 1 : 0),
+        ("$o", c.Options.Count == 0 ? "" : _protector.Protect(JsonSerializer.Serialize(c.Options))));
 
     public Task DeleteConnectorAsync(Guid id) => ExecAsync("DELETE FROM connectors WHERE id = $id", ("$id", id.ToString()));
 

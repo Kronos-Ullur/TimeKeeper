@@ -40,7 +40,7 @@ public interface IKronosStore
     Task MarkAlertSentAsync(Guid ruleId, DateOnly date);
 }
 
-public sealed record RemoteWorkItem(string ExternalId, string Title, string Project, string Status, string Url);
+public sealed record RemoteWorkItem(string ExternalId, string Title, string Project, string Status, string Url, string? Reference = null);
 
 /// <summary>Adaptateur vers un outil de gestion de projet (Jira, Azure DevOps…).</summary>
 public interface IProjectConnector

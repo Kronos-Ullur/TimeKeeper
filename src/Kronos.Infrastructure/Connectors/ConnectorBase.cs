@@ -22,6 +22,12 @@ public abstract class ConnectorBase(HttpClient http, ConnectorConfig config) : I
 
     protected abstract AuthenticationHeaderValue Authorization { get; }
 
+    /// <summary>Surchargé quand l'en-tête nécessite un appel (OAuth).</summary>
+    protected virtual Task<AuthenticationHeaderValue> GetAuthorizationAsync(CancellationToken ct) => Task.FromResult(Authorization);
+
+    /// <summary>Accès au client pour les connecteurs qui gèrent eux-mêmes un échange (jeton OAuth).</summary>
+    protected HttpClient RawHttp => Http;
+
     protected static AuthenticationHeaderValue Basic(string user, string secret) =>
         new("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{user}:{secret}")));
 
@@ -32,7 +38,7 @@ public abstract class ConnectorBase(HttpClient http, ConnectorConfig config) : I
     protected async Task<JsonNode?> SendAsync(HttpMethod method, string url, HttpContent? content, CancellationToken ct)
     {
         using var request = new HttpRequestMessage(method, url) { Content = content };
-        request.Headers.Authorization = Authorization;
+        request.Headers.Authorization = await GetAuthorizationAsync(ct);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 
         HttpResponseMessage response;
@@ -59,7 +65,8 @@ public abstract class ConnectorBase(HttpClient http, ConnectorConfig config) : I
             if (code >= 500 || response.StatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests)
                 throw new ConnectorUnavailableException($"{Config.Name} indisponible (HTTP {code}).");
             if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-                throw new ConnectorException($"{Config.Name} : authentification refusée (HTTP {code}). Vérifiez le jeton.");
+                throw new ConnectorException($"{Config.Name} : authentification refusée (HTTP {code}). Vérifiez le jeton.",
+                    new HttpRequestException(body, null, response.StatusCode));
             if (response.StatusCode == HttpStatusCode.NonAuthoritativeInformation || body.TrimStart().StartsWith('<'))
                 throw new ConnectorException($"{Config.Name} : réponse inattendue, vérifiez l'URL et le jeton.");
             throw new ConnectorException($"{Config.Name} a refusé la requête (HTTP {code}) : {Truncate(body, 300)}",
@@ -68,6 +75,12 @@ public abstract class ConnectorBase(HttpClient http, ConnectorConfig config) : I
     }
 
     protected static string Truncate(string s, int max) => s.Length <= max ? s : s[..max] + "…";
+
+    /// <summary>Lit une valeur JSON (nombre ou chaîne) en texte brut.</summary>
+    protected static string? Str(JsonNode? node) => node is JsonValue v ? v.ToString() : null;
+
+    protected static bool IsStatus(ConnectorException ex, HttpStatusCode code) =>
+        ex.InnerException is HttpRequestException { StatusCode: var s } && s == code;
 }
 
 public sealed class ConnectorFactory(HttpClient http) : IConnectorFactory
@@ -76,6 +89,8 @@ public sealed class ConnectorFactory(HttpClient http) : IConnectorFactory
     {
         ConnectorKind.Jira => new JiraConnector(http, config),
         ConnectorKind.AzureDevOps => new AzureDevOpsConnector(http, config),
+        ConnectorKind.Kantree => new KantreeConnector(http, config),
+        ConnectorKind.ZohoProjects => new ZohoProjectsConnector(http, config),
         _ => throw new NotSupportedException($"Pas de connecteur distant pour {config.Kind}."),
     };
 

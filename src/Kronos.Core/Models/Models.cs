@@ -6,6 +6,8 @@ public enum ConnectorKind
     Local = 0,
     Jira = 1,
     AzureDevOps = 2,
+    Kantree = 3,
+    ZohoProjects = 4,
 }
 
 public enum EntrySource
@@ -77,6 +79,12 @@ public sealed class ConnectorConfig
 
     public bool Enabled { get; set; } = true;
 
+    /// <summary>Paramètres propres à un type de connecteur (chiffrés au repos, comme le jeton).</summary>
+    public Dictionary<string, string> Options { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public string Option(string key, string fallback = "") =>
+        Options.TryGetValue(key, out var v) && !string.IsNullOrWhiteSpace(v) ? v.Trim() : fallback;
+
     public override string ToString() => Name;
 }
 
@@ -90,9 +98,13 @@ public sealed class WorkItem
     public string Url { get; set; } = "";
     public DateTime? LastUsed { get; set; }
 
+    /// <summary>Référence lisible quand l'identifiant technique ne l'est pas (ex. Zoho « DC-T12 », Kantree « #482 »).</summary>
+    public string? Reference { get; set; }
+
     public string Key => BuildKey(ConnectorId, ExternalId);
     public bool IsLocal => ConnectorId == ConnectorConfig.LocalId;
-    public string Display => $"{ExternalId} · {Title}";
+    public string DisplayId => string.IsNullOrWhiteSpace(Reference) ? ExternalId : Reference;
+    public string Display => $"{DisplayId} · {Title}";
 
     public static string BuildKey(Guid connectorId, string externalId) => $"{connectorId:N}:{externalId}";
 
