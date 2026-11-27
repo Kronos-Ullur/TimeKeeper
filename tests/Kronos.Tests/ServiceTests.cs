@@ -243,6 +243,6 @@ public sealed class ServiceTests : IDisposable
 
     private sealed class FakeCalendar(CalendarEvent? evt) : ICalendarReader
     {
-        public CalendarEvent? FindOverlapping(DateTime start, DateTime end) => evt;
+        public Task<CalendarEvent?> FindOverlappingAsync(DateTime start, DateTime end, CancellationToken ct) => Task.FromResult(evt);
     }
 }

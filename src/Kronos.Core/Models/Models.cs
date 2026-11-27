@@ -33,6 +33,14 @@ public enum MeetingStatus
     Ignored = 2,
 }
 
+public enum MeetingSource
+{
+    /// <summary>Détection en direct (présence Graph ou micro).</summary>
+    Live = 0,
+    /// <summary>Retrouvé dans l'historique d'appels Microsoft Graph (durée et participants exacts).</summary>
+    GraphHistory = 1,
+}
+
 public enum AlertKind
 {
     /// <summary>Aucun temps saisi le jour ouvré précédent.</summary>
@@ -124,6 +132,10 @@ public sealed class DetectedMeeting
     public MeetingStatus Status { get; set; }
     public Guid? TimeEntryId { get; set; }
 
+    /// <summary>Identifiant de l'appel dans Teams (Graph) : évite les doublons.</summary>
+    public string? ExternalId { get; set; }
+    public MeetingSource Source { get; set; }
+
     public TimeSpan Duration => End - Start;
 }
 
@@ -191,5 +203,49 @@ public sealed class KronosSettings
 
     public RunningTimer? RunningTimer { get; set; }
 
+    public GraphSettings Graph { get; set; } = new();
+
     public bool IsWorkingDay(DateOnly date) => WorkingDays.Contains(date.DayOfWeek);
+}
+
+
+/// <summary>
+/// Connexion Microsoft 365 (Graph, permissions déléguées). Si elle est absente ou refusée,
+/// Kronos passe en mode dégradé : détection locale par le micro et Outlook classique.
+/// </summary>
+public sealed class GraphSettings
+{
+    public bool Enabled { get; set; }
+
+    /// <summary>Application (client) ID de l'inscription Entra ID (application publique, redirection http://localhost).</summary>
+    public string ClientId { get; set; } = "";
+
+    /// <summary>ID ou domaine du tenant ; « organizations » = tout compte professionnel.</summary>
+    public string TenantId { get; set; } = "organizations";
+
+    /// <summary>Presence.Read : savoir en direct si l'on est en appel / réunion.</summary>
+    public bool UsePresence { get; set; } = true;
+
+    /// <summary>Calendars.Read : sujet et participants des réunions planifiées.</summary>
+    public bool UseCalendar { get; set; } = true;
+
+    /// <summary>Chat.Read : historique des appels (durée exacte, participants), même si Kronos était fermé.</summary>
+    public bool UseCallHistory { get; set; } = true;
+
+    /// <summary>Dernière synchronisation de l'historique d'appels.</summary>
+    public DateTime? LastCallSync { get; set; }
+
+    public bool IsConfigured => Enabled && !string.IsNullOrWhiteSpace(ClientId);
+
+    public IReadOnlyList<string> Scopes
+    {
+        get
+        {
+            var scopes = new List<string> { "User.Read" };
+            if (UsePresence) scopes.Add("Presence.Read");
+            if (UseCalendar) scopes.Add("Calendars.Read");
+            if (UseCallHistory) scopes.Add("Chat.Read");
+            return scopes;
+        }
+    }
 }

@@ -13,8 +13,19 @@
             <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
                 <TextBlock Text="Appels et réunions Teams détectés" Style="{StaticResource Title}" Margin="0,0,0,4" />
                 <TextBlock Text="{Binding DetectionStatus}" Foreground="{StaticResource Accent}" />
-                <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,0"
-                           Text="Détection locale sans Microsoft Graph : usage du micro par Teams (durée), titre de la fenêtre et calendrier Outlook (sujet, participants). Rien ne quitte le poste." />
+                <Border CornerRadius="4" Padding="8,4" Margin="0,6,0,0" HorizontalAlignment="Left">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="Background" Value="#ECFDF5" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsDegraded}" Value="True">
+                                    <Setter Property="Background" Value="#FFFBEB" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <TextBlock Text="{Binding DetectionMode}" TextWrapping="Wrap" FontSize="12" />
+                </Border>
                 <CheckBox Content="Afficher aussi les réunions déjà imputées / ignorées" IsChecked="{Binding ShowAll}" Margin="0,8,0,0" />
             </StackPanel>
             <TextBlock DockPanel.Dock="Bottom" Text="{Binding Message}" Foreground="{StaticResource Accent}" Margin="0,8,0,0" TextWrapping="Wrap" />

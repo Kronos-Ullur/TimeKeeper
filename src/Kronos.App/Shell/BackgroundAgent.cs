@@ -3,6 +3,8 @@ using Kronos.App.ViewModels;
 using Kronos.Core.Abstractions;
 using Kronos.Core.Models;
 using Kronos.Core.Services;
+using Kronos.Infrastructure.Graph;
+using Kronos.Infrastructure.Teams;
 using Microsoft.Win32;
 
 namespace Kronos.App.Shell;
@@ -15,12 +17,15 @@ public sealed class BackgroundAgent : IDisposable
 {
     private static readonly TimeSpan SyncInterval = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan RefreshInterval = TimeSpan.FromMinutes(30);
+    private static readonly TimeSpan CallHistoryInterval = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan CallHistoryFirstLookback = TimeSpan.FromDays(3);
 
     private readonly IKronosStore _store;
     private readonly TimerService _timer;
     private readonly SyncService _sync;
     private readonly MeetingTracker _tracker;
-    private readonly IMeetingDetector _detector;
+    private readonly HybridMeetingDetector _detector;
+    private readonly ICallHistorySource _history;
     private readonly MeetingService _meetings;
     private readonly INotifier _notifier;
     private readonly IClock _clock;
@@ -34,17 +39,21 @@ public sealed class BackgroundAgent : IDisposable
     private DateTime _lastMinute = DateTime.MinValue;
     private DateTime _lastSync = DateTime.MinValue;
     private DateTime _lastRefresh = DateTime.MinValue;
+    private DateTime _lastCallHistory = DateTime.MinValue;
+    private bool _graphSessionWarned;
     private DateTime? _lockedAt;
     private RunningTimer? _pausedForCall;
 
     public BackgroundAgent(IKronosStore store, TimerService timer, SyncService sync, TimeEntryService entries,
-        MeetingTracker tracker, IMeetingDetector detector, MeetingService meetings, INotifier notifier, IClock clock, MainViewModel vm)
+        MeetingTracker tracker, HybridMeetingDetector detector, ICallHistorySource history, MeetingService meetings,
+        INotifier notifier, IClock clock, MainViewModel vm)
     {
         _store = store;
         _timer = timer;
         _sync = sync;
         _tracker = tracker;
         _detector = detector;
+        _history = history;
         _meetings = meetings;
         _notifier = notifier;
         _clock = clock;
@@ -92,6 +101,12 @@ public sealed class BackgroundAgent : IDisposable
                 await _sync.SyncPendingAsync(CancellationToken.None);
             }
 
+            if (_history.IsAvailable && now - _lastCallHistory >= CallHistoryInterval)
+            {
+                _lastCallHistory = now;
+                await SyncCallHistoryAsync();
+            }
+
             if (now - _lastRefresh >= RefreshInterval)
             {
                 _lastRefresh = now;
@@ -111,8 +126,11 @@ public sealed class BackgroundAgent : IDisposable
     private async Task DetectCallsAsync(KronosSettings settings)
     {
         CallSnapshot snapshot;
-        try { snapshot = _detector.Probe(); }
+        try { snapshot = await _detector.ProbeAsync(CancellationToken.None); }
         catch { return; }
+
+        _vm.Meetings.DetectionMode = _detector.Mode;
+        _vm.Meetings.IsDegraded = !_detector.UsingGraph;
 
         var wasInCall = _tracker.InCall;
         var meeting = _tracker.Update(snapshot, TimeSpan.FromMinutes(settings.MinMeetingMinutes));
@@ -150,6 +168,39 @@ public sealed class BackgroundAgent : IDisposable
             _vm.Meetings.DetectionStatus = "Détection active — pas d'appel en cours";
         }
     }
+
+    /// <summary>Historique Graph : durée exacte, participants, et appels manqués pendant que Kronos était fermé.</summary>
+    private async Task SyncCallHistoryAsync()
+    {
+        var settings = await _store.GetSettingsAsync();
+        var since = (settings.Graph.LastCallSync ?? _clock.Now - CallHistoryFirstLookback) - TimeSpan.FromMinutes(15);
+        try
+        {
+            var calls = await _history.GetCallsAsync(since, CancellationToken.None);
+            var added = await _meetings.ReconcileAsync(calls);
+
+            settings = await _store.GetSettingsAsync(); // relire : ne pas écraser le chronomètre
+            settings.Graph.LastCallSync = _clock.Now;
+            await _store.SaveSettingsAsync(settings);
+            _graphSessionWarned = false;
+
+            if (added > 0)
+                _notifier.Notify("Appels Teams retrouvés",
+                    $"{added} appel(s) ou réunion(s) récupérés depuis Microsoft 365, à imputer.", NotificationTarget.Meetings);
+        }
+        catch (GraphAuthRequiredException ex) when (!_graphSessionWarned)
+        {
+            _graphSessionWarned = true;
+            _notifier.Notify("Microsoft 365 — reconnexion nécessaire", $"{ex.Message} Mode dégradé en attendant.", NotificationTarget.Meetings);
+        }
+        catch (GraphException)
+        {
+            // Hors ligne / permission refusée : le mode dégradé couvre la détection, on réessaiera.
+        }
+    }
+
+    /// <summary>À appeler après un changement de configuration Microsoft 365.</summary>
+    public void RequestCallHistorySync() => _lastCallHistory = DateTime.MinValue;
 
     private void CheckReminder(KronosSettings settings, DateTime now)
     {

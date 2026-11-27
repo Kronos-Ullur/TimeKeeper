@@ -8,3 +8,4 @@ public partial class HistoryView : UserControl { public HistoryView() => Initial
 public partial class MeetingsView : UserControl { public MeetingsView() => InitializeComponent(); }
 public partial class ConnectorsView : UserControl { public ConnectorsView() => InitializeComponent(); }
 public partial class SettingsView : UserControl { public SettingsView() => InitializeComponent(); }
+public partial class MicrosoftGraphView : UserControl { public MicrosoftGraphView() => InitializeComponent(); }

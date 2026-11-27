@@ -14,6 +14,9 @@ public sealed class OutlookCalendarReader : ICalendarReader
 {
     private const int OlFolderCalendar = 9;
 
+    public Task<CalendarEvent?> FindOverlappingAsync(DateTime start, DateTime end, CancellationToken ct) =>
+        Task.FromResult(FindOverlapping(start, end));
+
     public CalendarEvent? FindOverlapping(DateTime start, DateTime end)
     {
         var outlook = Process.GetProcessesByName("OUTLOOK");

@@ -47,6 +47,18 @@ public sealed class SqliteKronosStore : IKronosStore
             CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS alert_log (rule_id TEXT NOT NULL, date TEXT NOT NULL, PRIMARY KEY (rule_id, date));
             """);
+
+        // v2 : réunions issues de Microsoft Graph
+        AddColumnIfMissing(c, "meetings", "external_id", "TEXT NULL");
+        AddColumnIfMissing(c, "meetings", "source", "INTEGER NOT NULL DEFAULT 0");
+        Exec(c, "CREATE INDEX IF NOT EXISTS ix_meetings_external ON meetings(external_id)");
+    }
+
+    private static void AddColumnIfMissing(SqliteConnection c, string table, string column, string definition)
+    {
+        using var check = Command(c, $"SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = $n", ("$n", column));
+        if (Convert.ToInt64(check.ExecuteScalar(), CultureInfo.InvariantCulture) == 0)
+            Exec(c, $"ALTER TABLE {table} ADD COLUMN {column} {definition}");
     }
 
     // ---------- Saisies ----------
@@ -180,7 +192,7 @@ public sealed class SqliteKronosStore : IKronosStore
     // ---------- Réunions ----------
 
     public Task<IReadOnlyList<DetectedMeeting>> GetMeetingsAsync(DateOnly from, DateOnly to) =>
-        QueryAsync("SELECT * FROM meetings WHERE start_at >= $f AND start_at < $t ORDER BY start_at DESC", r => new DetectedMeeting
+        QueryAsync("SELECT id, start_at, end_at, title, participants, status, time_entry_id, external_id, source FROM meetings WHERE start_at >= $f AND start_at < $t ORDER BY start_at DESC", r => new DetectedMeeting
         {
             Id = Guid.Parse(r.GetString(0)),
             Start = ParseT(r, 1)!.Value,
@@ -189,14 +201,18 @@ public sealed class SqliteKronosStore : IKronosStore
             Participants = r.GetString(4),
             Status = (MeetingStatus)r.GetInt32(5),
             TimeEntryId = r.IsDBNull(6) ? null : Guid.Parse(r.GetString(6)),
+            ExternalId = r.IsDBNull(7) ? null : r.GetString(7),
+            Source = (MeetingSource)r.GetInt32(8),
         }, ("$f", T(from.ToDateTime(TimeOnly.MinValue))), ("$t", T(to.AddDays(1).ToDateTime(TimeOnly.MinValue))));
 
     public Task SaveMeetingAsync(DetectedMeeting m) => ExecAsync("""
-        INSERT INTO meetings VALUES ($id,$s,$e,$t,$p,$st,$te)
-        ON CONFLICT(id) DO UPDATE SET start_at=$s, end_at=$e, title=$t, participants=$p, status=$st, time_entry_id=$te
+        INSERT INTO meetings (id, start_at, end_at, title, participants, status, time_entry_id, external_id, source)
+        VALUES ($id,$s,$e,$t,$p,$st,$te,$x,$src)
+        ON CONFLICT(id) DO UPDATE SET start_at=$s, end_at=$e, title=$t, participants=$p, status=$st, time_entry_id=$te,
+            external_id=$x, source=$src
         """,
         ("$id", m.Id.ToString()), ("$s", T(m.Start)), ("$e", T(m.End)), ("$t", m.Title), ("$p", m.Participants),
-        ("$st", (int)m.Status), ("$te", m.TimeEntryId?.ToString()));
+        ("$st", (int)m.Status), ("$te", m.TimeEntryId?.ToString()), ("$x", m.ExternalId), ("$src", (int)m.Source));
 
     // ---------- Paramètres & alertes ----------
 

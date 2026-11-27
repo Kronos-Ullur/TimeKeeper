@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Windows;
 using System.Windows.Threading;
 using Kronos.App.Shell;
@@ -7,6 +7,7 @@ using Kronos.App.Views;
 using Kronos.Core.Abstractions;
 using Kronos.Core.Services;
 using Kronos.Infrastructure.Connectors;
+using Kronos.Infrastructure.Graph;
 using Kronos.Infrastructure.Persistence;
 using Kronos.Infrastructure.Teams;
 
@@ -47,18 +48,31 @@ public partial class App : Application
         // ---- Composition ----
         IClock clock = new SystemClock();
         var store = new SqliteKronosStore(Path.Combine(DataFolder, "kronos.db"), new DpapiSecretProtector());
-        var factory = new ConnectorFactory(ConnectorFactory.CreateDefaultHttpClient());
+        var http = ConnectorFactory.CreateDefaultHttpClient();
+        var factory = new ConnectorFactory(http);
+
+        // Microsoft 365 en priorité, mode dégradé (micro + Outlook classique) en secours.
+        var graphAuth = new GraphAuthService(DataFolder);
+        try { await graphAuth.ConfigureAsync((await store.GetSettingsAsync()).Graph); }
+        catch (Exception ex) { File.AppendAllText(Path.Combine(DataFolder, "errors.log"), $"[{DateTime.Now:O}] Graph init: {ex}\n\n"); }
+        var graph = new GraphClient(http, graphAuth);
+        var localDetector = new TeamsCallDetector();
+        var detector = new HybridMeetingDetector(new GraphPresenceSource(graph), graphAuth, localDetector);
+        var calendar = new FallbackCalendarReader(new GraphCalendarReader(graph, graphAuth), new OutlookCalendarReader());
+        var callHistory = new GraphCallHistorySource(graph, graphAuth);
         var entries = new TimeEntryService(store, clock);
         _timer = new TimerService(store, entries, clock);
         var workItems = new WorkItemService(store, factory, clock);
         var sync = new SyncService(store, factory, clock);
-        var meetings = new MeetingService(store, entries, new OutlookCalendarReader());
+        var meetings = new MeetingService(store, entries, calendar);
+        var microsoft365 = new MicrosoftGraphViewModel(store, graphAuth, new GraphDiagnostics(graph, graphAuth));
 
         _vm = new MainViewModel(store, sync,
             new TodayViewModel(store, entries, _timer, new WorkItemPickerViewModel(workItems, store), clock),
             new HistoryViewModel(store, entries, clock),
             new MeetingsViewModel(store, meetings, new WorkItemPickerViewModel(workItems, store), clock),
             new ConnectorsViewModel(store, factory, sync),
+            microsoft365,
             new SettingsViewModel(store));
 
         _tray = new TrayIcon();
@@ -71,8 +85,9 @@ public partial class App : Application
         await _timer.LoadAsync();
         await _vm.LoadAsync();
 
-        _agent = new BackgroundAgent(store, _timer, sync, entries, new MeetingTracker(clock), new TeamsCallDetector(),
+        _agent = new BackgroundAgent(store, _timer, sync, entries, new MeetingTracker(clock), detector, callHistory,
             meetings, _tray, clock, _vm);
+        microsoft365.ConfigurationChanged += (_, _) => _agent.RequestCallHistorySync();
         _agent.Start();
 
         _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);

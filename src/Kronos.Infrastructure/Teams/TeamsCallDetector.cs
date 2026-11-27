@@ -14,12 +14,23 @@ namespace Kronos.Infrastructure.Teams;
 ///  2. Le titre des fenêtres Teams donne l'interlocuteur ou le nom de la réunion.
 /// Rien n'est envoyé hors du poste.
 /// </summary>
-public sealed class TeamsCallDetector : IMeetingDetector
+public interface ILocalCallDetector
+{
+    CallSnapshot Probe();
+    string? ReadCallTitle();
+}
+
+/// <summary>Mode dégradé (sans Microsoft Graph).</summary>
+public sealed class TeamsCallDetector : ILocalCallDetector, IMeetingDetector
 {
     private const string MicrophoneKey =
         @"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone";
 
     private static readonly string[] TeamsProcesses = ["ms-teams", "Teams"];
+
+    public Task<CallSnapshot> ProbeAsync(CancellationToken ct) => Task.FromResult(Probe());
+
+    string? ILocalCallDetector.ReadCallTitle() => ReadCallTitle();
 
     public CallSnapshot Probe()
     {
@@ -66,7 +77,7 @@ public sealed class TeamsCallDetector : IMeetingDetector
         catch (ArgumentOutOfRangeException) { return DateTime.MinValue; }
     }
 
-    private static string? ReadCallTitle()
+    public static string? ReadCallTitle()
     {
         var pids = TeamsProcesses
             .SelectMany(n => { try { return Process.GetProcessesByName(n); } catch { return []; } })

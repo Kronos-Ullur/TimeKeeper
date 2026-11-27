@@ -44,6 +44,8 @@ public sealed partial class MeetingsViewModel : ObservableObject
     [ObservableProperty] private MeetingRow? _selected;
     [ObservableProperty] private bool _showAll;
     [ObservableProperty] private string _detectionStatus = "";
+    [ObservableProperty] private string _detectionMode = "";
+    [ObservableProperty] private bool _isDegraded = true;
     [ObservableProperty] private string _message = "";
     [ObservableProperty] private int _pendingCount;
 

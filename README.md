@@ -25,18 +25,38 @@ Option `--background` : démarrage sans fenêtre (utilisée par « Lancer à l'o
 | Visualisation | Onglet Historique : par jour (jours ouvrés vides en rouge), projet, ticket, origine ; export CSV |
 | Alertes | Veille sans saisie, journée sous X h, semaine en retard au prorata — une fois par jour max |
 | Tâche de fond | Icône système, rappels « toujours sur cette tâche ? », détection de verrouillage de session, arrêt du chronomètre à l'extinction |
-| Teams | Détection locale des appels, pause/reprise du chronomètre, imputation ou création de ticket depuis la réunion |
+| Teams | Microsoft Graph (présence, calendrier, historique d'appels) avec bascule automatique en mode dégradé (micro) ; pause/reprise du chronomètre, imputation ou création de ticket depuis la réunion |
 
-## Détection Teams sans Microsoft Graph
+## Microsoft Teams : Microsoft Graph, avec mode dégradé
 
-1. **Durée** : Windows enregistre l'usage du micro par application
-   (`HKCU\…\CapabilityAccessManager\ConsentStore\microphone`). Teams utilise le micro ⇒ appel en cours.
-2. **Avec qui / quoi** : titre des fenêtres Teams (nom de la réunion ou de l'interlocuteur).
-3. **Participants** : calendrier d'Outlook *classique* via COM, s'il est ouvert (le « nouvel Outlook » n'expose pas COM).
+**Mode principal — Microsoft Graph** (onglet *Microsoft 365*, permissions déléguées, connexion MSAL dans le navigateur,
+jetons en cache chiffré DPAPI) :
 
-Tout reste sur le poste. Limites : un autre usage du micro dans Teams (test audio) est vu comme un appel
-(filtré par la durée minimale) ; les conversations écrites ne sont pas détectées ; le format des titres
-de fenêtres peut varier selon les versions de Teams.
+| Fonction | Permission | Apport |
+|---|---|---|
+| Présence en direct | `Presence.Read` | Début / fin d'appel ou de réunion (`InACall`, `InAConferenceCall`, `InAMeeting`, `Presenting`) |
+| Calendrier | `Calendars.Read` | Sujet et participants de la réunion planifiée |
+| Historique d'appels | `Chat.Read` | Messages « appel terminé » de Teams : durée exacte, participants, appels manqués pendant que Kronos était fermé (synchro toutes les 10 min) |
+
+Ces permissions ne nécessitent normalement pas d'administrateur. Chaque fonction peut être décochée ; le bouton
+*Vérifier les permissions* indique ce qui est accordé ou refusé.
+
+**Mode dégradé — automatique** quand Microsoft 365 n'est pas configuré, pas connecté, ou qu'une permission est refusée :
+- présence → usage du micro par Teams (`HKCU\…\CapabilityAccessManager\ConsentStore\microphone`) ;
+- calendrier → Outlook *classique* via COM, s'il est ouvert ;
+- historique → indisponible (seuls les appels vus en direct sont proposés).
+
+Le mode actif est affiché dans l'onglet *Réunions*.
+
+### Inscription Entra ID (une fois pour l'équipe)
+
+1. Portail Azure → Microsoft Entra ID → *Inscriptions d'applications* → *Nouvelle inscription* (comptes de ce répertoire).
+2. *Authentification* → plateforme *Applications mobiles et de bureau* → URI de redirection `http://localhost`.
+3. *Autorisations d'API* → Microsoft Graph → *Déléguées* : `User.Read`, `Presence.Read`, `Calendars.Read`, `Chat.Read`.
+4. Copier l'*ID d'application (client)* (et l'ID du tenant) dans l'onglet *Microsoft 365* de Kronos → *Se connecter*.
+
+Si le tenant interdit le consentement utilisateur, un administrateur peut accorder le consentement pour l'organisation
+à l'étape 3 ; en attendant, Kronos reste en mode dégradé.
 
 ## Connecteurs
 
@@ -51,7 +71,7 @@ implémenter `IProjectConnector` et l'enregistrer dans `ConnectorFactory`.
 
 ```
 src/Kronos.Core            Domaine et règles métier, sans dépendance (testable)
-src/Kronos.Infrastructure  SQLite, DPAPI, connecteurs HTTP, détection Teams, Outlook COM
+src/Kronos.Infrastructure  SQLite, DPAPI, connecteurs HTTP, Microsoft Graph (MSAL), détection locale Teams, Outlook COM
 src/Kronos.App             WPF (MVVM, CommunityToolkit.Mvvm), icône système, agent de fond
 tests/Kronos.Tests         xUnit : règles, services sur SQLite réel, connecteurs sur HTTP simulé
 ```

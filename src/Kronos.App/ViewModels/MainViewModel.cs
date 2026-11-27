@@ -12,7 +12,7 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly SyncService _sync;
 
     public MainViewModel(IKronosStore store, SyncService sync, TodayViewModel today, HistoryViewModel history,
-        MeetingsViewModel meetings, ConnectorsViewModel connectors, SettingsViewModel settings)
+        MeetingsViewModel meetings, ConnectorsViewModel connectors, MicrosoftGraphViewModel microsoft365, SettingsViewModel settings)
     {
         _store = store;
         _sync = sync;
@@ -20,6 +20,7 @@ public sealed partial class MainViewModel : ObservableObject
         History = history;
         Meetings = meetings;
         Connectors = connectors;
+        Microsoft365 = microsoft365;
         Settings = settings;
         sync.StatusChanged += (_, _) => TodayViewModel.OnUi(() => _ = RefreshStatusAsync());
         connectors.ConnectorsChanged += async (_, _) =>
@@ -33,6 +34,7 @@ public sealed partial class MainViewModel : ObservableObject
     public HistoryViewModel History { get; }
     public MeetingsViewModel Meetings { get; }
     public ConnectorsViewModel Connectors { get; }
+    public MicrosoftGraphViewModel Microsoft365 { get; }
     public SettingsViewModel Settings { get; }
 
     [ObservableProperty] private int _selectedTab;
@@ -47,6 +49,7 @@ public sealed partial class MainViewModel : ObservableObject
         await History.LoadAsync();
         await Meetings.LoadAsync();
         await Connectors.LoadAsync();
+        await Microsoft365.LoadAsync();
         await Settings.LoadAsync();
         await RefreshStatusAsync();
     }

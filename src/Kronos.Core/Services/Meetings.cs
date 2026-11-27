@@ -80,9 +80,9 @@ public sealed class MeetingService(IKronosStore store, TimeEntryService entries,
     public event EventHandler? MeetingsChanged;
 
     /// <summary>Enrichit (calendrier Outlook) et enregistre une réunion détectée.</summary>
-    public async Task<DetectedMeeting> RecordAsync(DetectedMeeting meeting)
+    public async Task<DetectedMeeting> RecordAsync(DetectedMeeting meeting, CancellationToken ct = default)
     {
-        var evt = SafeFind(meeting.Start, meeting.End);
+        var evt = await SafeFindAsync(meeting.Start, meeting.End, ct);
         if (evt is not null)
         {
             if (meeting.Title is "Appel Teams" or "") meeting.Title = evt.Subject;
@@ -124,9 +124,79 @@ public sealed class MeetingService(IKronosStore store, TimeEntryService entries,
         MeetingsChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    private CalendarEvent? SafeFind(DateTime start, DateTime end)
+    /// <summary>
+    /// Intègre l'historique d'appels fiable (Graph) : complète la réunion détectée en direct qui correspond
+    /// (durée exacte, participants) ou crée celles qui ont été manquées (Kronos fermé, poste en veille…).
+    /// Renvoie le nombre de nouvelles réunions à imputer.
+    /// </summary>
+    public async Task<int> ReconcileAsync(IReadOnlyList<CallRecordInfo> calls, CancellationToken ct = default)
     {
-        try { return calendar?.FindOverlapping(start, end); }
-        catch { return null; } // Outlook absent ou indisponible : on garde le titre Teams.
+        if (calls.Count == 0) return 0;
+        var from = DateOnly.FromDateTime(calls.Min(c => c.Start)).AddDays(-1);
+        var to = DateOnly.FromDateTime(calls.Max(c => c.End)).AddDays(1);
+        var known = (await store.GetMeetingsAsync(from, to)).ToList();
+        int added = 0;
+
+        foreach (var call in calls.OrderBy(c => c.Start))
+        {
+            if (known.Any(m => m.ExternalId == call.Id)) continue;
+
+            var match = known
+                .Where(m => m.ExternalId is null && Overlap(m.Start, m.End, call.Start, call.End) >= 0.5)
+                .OrderByDescending(m => Overlap(m.Start, m.End, call.Start, call.End))
+                .FirstOrDefault();
+
+            if (match is not null)
+            {
+                match.ExternalId = call.Id;
+                if (match.Status == MeetingStatus.New)
+                {
+                    // Durée de l'appel côté Teams, plus fiable que l'échantillonnage local.
+                    match.Start = call.Start;
+                    match.End = call.End;
+                }
+                if (!string.IsNullOrWhiteSpace(call.Title) && match.Title is "Appel Teams" or "") match.Title = call.Title;
+                if (call.Participants.Count > 0) match.Participants = string.Join(", ", call.Participants);
+                await store.SaveMeetingAsync(match);
+                continue;
+            }
+
+            var meeting = new DetectedMeeting
+            {
+                Start = call.Start,
+                End = call.End,
+                Title = string.IsNullOrWhiteSpace(call.Title) ? "Appel Teams" : call.Title,
+                Participants = string.Join(", ", call.Participants),
+                ExternalId = call.Id,
+                Source = MeetingSource.GraphHistory,
+            };
+            if (meeting.Title == "Appel Teams" && await SafeFindAsync(call.Start, call.End, ct) is { } evt)
+                meeting.Title = evt.Subject;
+            await store.SaveMeetingAsync(meeting);
+            known.Add(meeting);
+            added++;
+        }
+
+        MeetingsChanged?.Invoke(this, EventArgs.Empty);
+        return added;
+    }
+
+    /// <summary>Part de la plus courte des deux périodes couverte par leur intersection (0 à 1).</summary>
+    public static double Overlap(DateTime aStart, DateTime aEnd, DateTime bStart, DateTime bEnd)
+    {
+        var start = aStart > bStart ? aStart : bStart;
+        var end = aEnd < bEnd ? aEnd : bEnd;
+        var shortest = Math.Min((aEnd - aStart).TotalSeconds, (bEnd - bStart).TotalSeconds);
+        return end <= start || shortest <= 0 ? 0 : (end - start).TotalSeconds / shortest;
+    }
+
+    private async Task<CalendarEvent?> SafeFindAsync(DateTime start, DateTime end, CancellationToken ct)
+    {
+        if (calendar is null) return null;
+        try { return await calendar.FindOverlappingAsync(start, end, ct); }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return null; // calendrier indisponible : on garde le titre détecté.
+        }
     }
 }

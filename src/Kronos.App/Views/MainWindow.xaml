@@ -55,6 +55,9 @@
             <TabItem Header="🔌  Connecteurs">
                 <views:ConnectorsView DataContext="{Binding Connectors}" />
             </TabItem>
+            <TabItem Header="☁  Microsoft 365">
+                <views:MicrosoftGraphView DataContext="{Binding Microsoft365}" />
+            </TabItem>
             <TabItem Header="⚙  Paramètres">
                 <views:SettingsView DataContext="{Binding Settings}" />
             </TabItem>

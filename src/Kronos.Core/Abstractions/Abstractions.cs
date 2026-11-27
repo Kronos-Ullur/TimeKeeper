@@ -66,19 +66,30 @@ public class ConnectorUnavailableException(string message, Exception? inner = nu
 /// <summary>Erreur définitive (authentification, ticket inexistant…) : la saisie passe en échec.</summary>
 public class ConnectorException(string message, Exception? inner = null) : Exception(message, inner);
 
-/// <summary>Instantané de l'état d'appel Teams détecté sur le poste.</summary>
+/// <summary>Instantané de l'état d'appel Teams.</summary>
 public sealed record CallSnapshot(bool InCall, DateTime? StartedAt, string? Title);
 
 public interface IMeetingDetector
 {
-    CallSnapshot Probe();
+    Task<CallSnapshot> ProbeAsync(CancellationToken ct);
 }
 
 public sealed record CalendarEvent(string Subject, DateTime Start, DateTime End, IReadOnlyList<string> Attendees);
 
 public interface ICalendarReader
 {
-    CalendarEvent? FindOverlapping(DateTime start, DateTime end);
+    Task<CalendarEvent?> FindOverlappingAsync(DateTime start, DateTime end, CancellationToken ct);
+}
+
+/// <summary>Appel ou réunion terminé, connu de façon fiable (ex. Microsoft Graph).</summary>
+public sealed record CallRecordInfo(
+    string Id, DateTime Start, DateTime End, string Title, IReadOnlyList<string> Participants, string Kind);
+
+/// <summary>Historique des appels/réunions auxquels l'utilisateur a participé.</summary>
+public interface ICallHistorySource
+{
+    bool IsAvailable { get; }
+    Task<IReadOnlyList<CallRecordInfo>> GetCallsAsync(DateTime since, CancellationToken ct);
 }
 
 public enum NotificationTarget
