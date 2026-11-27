@@ -158,15 +158,13 @@ public sealed class GraphCallHistorySource(GraphClient graph, IGraphState state)
     }
 }
 
-public sealed record GraphFeatureCheck(string Feature, bool Ok, string Message);
-
 /// <summary>Vérifie chaque permission demandée, pour expliquer précisément ce qui marche et ce qui est refusé.</summary>
 public sealed class GraphDiagnostics(GraphClient graph, IGraphState state)
 {
-    public async Task<IReadOnlyList<GraphFeatureCheck>> RunAsync(CancellationToken ct)
+    public async Task<IReadOnlyList<FeatureCheck>> RunAsync(CancellationToken ct)
     {
         var s = state.Settings;
-        var checks = new List<GraphFeatureCheck> { await CheckAsync("Profil", "/me?$select=displayName", ct) };
+        var checks = new List<FeatureCheck> { await CheckAsync("Profil", "/me?$select=displayName", ct) };
         if (s.UsePresence) checks.Add(await CheckAsync("Présence Teams", "/me/presence", ct));
         if (s.UseCalendar)
         {
@@ -178,16 +176,16 @@ public sealed class GraphDiagnostics(GraphClient graph, IGraphState state)
         return checks;
     }
 
-    private async Task<GraphFeatureCheck> CheckAsync(string feature, string url, CancellationToken ct)
+    private async Task<FeatureCheck> CheckAsync(string feature, string url, CancellationToken ct)
     {
         try
         {
             await graph.GetAsync(url, ct);
-            return new GraphFeatureCheck(feature, true, "OK");
+            return new FeatureCheck(feature, true, "OK");
         }
-        catch (GraphException ex)
+        catch (Microsoft365Exception ex)
         {
-            return new GraphFeatureCheck(feature, false, ex.Message);
+            return new FeatureCheck(feature, false, ex.Message);
         }
     }
 }

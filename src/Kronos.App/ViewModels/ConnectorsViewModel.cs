@@ -1,133 +1,89 @@
 using System.Collections.ObjectModel;
-using System.Net.Http;
-using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Kronos.App.Services;
 using Kronos.Core.Abstractions;
 using Kronos.Core.Models;
 using Kronos.Core.Services;
-using Kronos.Infrastructure.Connectors;
 
 namespace Kronos.App.ViewModels;
 
-public sealed record KindOption(ConnectorKind Kind, string Label)
+/// <summary>Un champ de configuration affiché selon sa nature (texte, secret, liste, code transitoire).</summary>
+public sealed partial class ConnectorFieldViewModel(ConnectorField field, string value) : ObservableObject
 {
-    public override string ToString() => Label;
+    public ConnectorField Field { get; } = field;
+    public string Label => Field.Required ? $"{Field.Label} *" : Field.Label;
+    public string? Hint => Field.Hint;
+    public bool HasHint => !string.IsNullOrWhiteSpace(Field.Hint);
+    public IReadOnlyList<string> Choices => Field.Choices ?? [];
+
+    public bool IsText => Field.Kind is ConnectorFieldKind.Text or ConnectorFieldKind.Transient;
+    public bool IsSecret => Field.Kind == ConnectorFieldKind.Secret;
+    public bool IsChoice => Field.Kind == ConnectorFieldKind.Choice;
+
+    [ObservableProperty] private string _value = value;
 }
 
-public sealed partial class ConnectorsViewModel(IKronosStore store, IConnectorFactory factory, SyncService sync, HttpClient http) : ObservableObject
+/// <summary>
+/// Configuration des outils, entièrement pilotée par les descripteurs du registre :
+/// aucun outil n'est connu ici, ajouter un connecteur ne modifie ni ce ViewModel ni la vue.
+/// </summary>
+public sealed partial class ConnectorsViewModel(
+    IConnectorRepository store, IConnectorRegistry registry, SyncService sync, IDialogService dialogs) : ObservableObject
 {
+    private Dictionary<string, string> _existingOptions = new(StringComparer.OrdinalIgnoreCase);
+    private bool _loadingSelection;
+
     public event EventHandler? ConnectorsChanged;
 
     public ObservableCollection<ConnectorConfig> Items { get; } = [];
-
-    public IReadOnlyList<KindOption> Kinds { get; } =
-    [
-        new(ConnectorKind.Jira, "Jira Cloud"),
-        new(ConnectorKind.AzureDevOps, "Azure DevOps Boards"),
-        new(ConnectorKind.Kantree, "Kantree"),
-        new(ConnectorKind.ZohoProjects, "Zoho Projects"),
-    ];
-
-    public IReadOnlyList<string> BillStatuses { get; } = ["Billable", "Non Billable"];
+    public ObservableCollection<ConnectorFieldViewModel> Fields { get; } = [];
+    public IReadOnlyList<IConnectorDescriptor> Types => registry.Descriptors;
 
     [ObservableProperty] private ConnectorConfig? _selected;
+    [ObservableProperty] private IConnectorDescriptor? _type;
     [ObservableProperty] private bool _isEditing;
     [ObservableProperty] private string _name = "";
-    [ObservableProperty] private KindOption? _kind;
-    [ObservableProperty] private string _baseUrl = "";
-    [ObservableProperty] private string _project = "";
-    [ObservableProperty] private string _userName = "";
-    [ObservableProperty] private string _secret = "";
-    [ObservableProperty] private string _workItemType = "Task";
     [ObservableProperty] private bool _enabled = true;
     [ObservableProperty] private string _message = "";
+    [ObservableProperty] private string _status = "";
     [ObservableProperty] private bool _isBusy;
 
-    // Options propres à un type
-    [ObservableProperty] private string _timeField = "";
-    [ObservableProperty] private string _grantCode = "";
-    [ObservableProperty] private string _defaultProjectId = "";
-    [ObservableProperty] private string _billStatus = "Billable";
-    [ObservableProperty] private bool _hasRefreshToken;
+    public string Help => Type?.Help ?? "";
 
-    private Dictionary<string, string> _options = new(StringComparer.OrdinalIgnoreCase);
-
-    private ConnectorKind CurrentKind => Kind?.Kind ?? ConnectorKind.Jira;
-
-    public bool IsJira => CurrentKind == ConnectorKind.Jira;
-    public bool IsKantree => CurrentKind == ConnectorKind.Kantree;
-    public bool IsZoho => CurrentKind == ConnectorKind.ZohoProjects;
-    public bool ShowUserName => IsJira || IsZoho;
-    public bool ShowWorkItemType => CurrentKind is ConnectorKind.Jira or ConnectorKind.AzureDevOps;
-
-    public string UrlLabel => CurrentKind switch
+    partial void OnTypeChanged(IConnectorDescriptor? value)
     {
-        ConnectorKind.Kantree => "URL (https://kantree.io ou votre domaine Enterprise)",
-        ConnectorKind.ZohoProjects => "Hôte API du centre de données (https://projectsapi.zoho.com, .eu, .in…)",
-        _ => "URL",
-    };
-
-    public string ProjectLabel => CurrentKind switch
-    {
-        ConnectorKind.Jira => "Clé(s) de projet, séparées par des virgules",
-        ConnectorKind.AzureDevOps => "Nom du projet",
-        ConnectorKind.Kantree => "ID d'espace(s) Kantree, séparés par des virgules",
-        ConnectorKind.ZohoProjects => "ID du portail Zoho Projects (bouton « Tester » pour le trouver)",
-        _ => "Projet",
-    };
-
-    public string UserNameLabel => IsZoho ? "Client ID (console API Zoho → Self Client)" : "E-mail du compte";
-
-    public string SecretLabel => CurrentKind switch
-    {
-        ConnectorKind.Kantree => "Clé d'API personnelle (Compte → Développeur), chiffrée sur le poste",
-        ConnectorKind.ZohoProjects => "Client Secret, chiffré sur le poste",
-        ConnectorKind.AzureDevOps => "Personal Access Token, chiffré sur le poste",
-        _ => "Jeton d'API, chiffré sur le poste",
-    };
-
-    public string Help => CurrentKind switch
-    {
-        ConnectorKind.Jira =>
-            "Jeton : id.atlassian.com → Sécurité → Créer un jeton d'API. Le temps est envoyé en worklog.",
-        ConnectorKind.AzureDevOps =>
-            "PAT avec la portée « Work Items (Read & Write) ». Le temps est ajouté à « Completed Work » (déduit de « Remaining Work ») avec un commentaire dans l'historique.",
-        ConnectorKind.Kantree =>
-            "L'API Kantree n'expose pas de saisie de temps : Kronos commente la carte (durée, date, commentaire) et, si vous indiquez un champ numérique, y cumule les heures. Les cartes ouvertes des espaces indiqués sont proposées.",
-        ConnectorKind.ZohoProjects =>
-            "api-console.zoho.eu (ou .com…) → Self Client → copiez Client ID / Secret, puis « Generate Code » avec les scopes ci-dessous et collez le code ici avant d'enregistrer (valable quelques minutes). Le temps est envoyé en time log de la tâche.",
-        _ => "",
-    };
-
-    public string ZohoScopes => ZohoProjectsConnector.Scopes;
-
-    partial void OnKindChanged(KindOption? value)
-    {
-        foreach (var p in new[] { nameof(IsJira), nameof(IsKantree), nameof(IsZoho), nameof(ShowUserName), nameof(ShowWorkItemType),
-                     nameof(UrlLabel), nameof(ProjectLabel), nameof(UserNameLabel), nameof(SecretLabel), nameof(Help) })
-            OnPropertyChanged(p);
+        OnPropertyChanged(nameof(Help));
+        if (_loadingSelection) return;
+        // Conserver les valeurs déjà saisies quand le champ existe aussi dans le nouveau type.
+        var previous = Fields.ToDictionary(f => f.Field.Key, f => f.Value);
+        BuildFields(value, key => previous.TryGetValue(key, out var v) ? v : null);
     }
 
     partial void OnSelectedChanged(ConnectorConfig? value)
     {
         if (value is null) return;
         Name = value.Name;
-        Kind = Kinds.FirstOrDefault(k => k.Kind == value.Kind);
-        BaseUrl = value.BaseUrl;
-        Project = value.Project;
-        UserName = value.UserName;
-        Secret = value.Secret;
-        WorkItemType = value.DefaultWorkItemType;
         Enabled = value.Enabled;
-        _options = new Dictionary<string, string>(value.Options, StringComparer.OrdinalIgnoreCase);
-        TimeField = value.Option(KantreeConnector.TimeFieldOption);
-        DefaultProjectId = value.Option(ZohoProjectsConnector.DefaultProjectOption);
-        BillStatus = value.Option(ZohoProjectsConnector.BillStatusOption, "Billable");
-        HasRefreshToken = value.Option(ZohoProjectsConnector.RefreshTokenOption).Length > 0;
-        GrantCode = "";
+        _existingOptions = new Dictionary<string, string>(value.Options, StringComparer.OrdinalIgnoreCase);
+        _loadingSelection = true;
+        Type = registry.Find(value.Type);
+        _loadingSelection = false;
+        BuildFields(Type, key => value.GetValue(key));
+        Status = Type?.Status(value) ?? (Type is null ? $"Type d'outil inconnu : {value.Type}" : "");
         IsEditing = true;
         Message = "";
+    }
+
+    private void BuildFields(IConnectorDescriptor? descriptor, Func<string, string?> currentValue)
+    {
+        Fields.Clear();
+        if (descriptor is null) return;
+        foreach (var field in descriptor.Fields)
+        {
+            var value = field.Kind == ConnectorFieldKind.Transient ? "" : currentValue(field.Key);
+            Fields.Add(new ConnectorFieldViewModel(field, string.IsNullOrEmpty(value) ? field.DefaultValue : value));
+        }
     }
 
     public async Task LoadAsync()
@@ -141,133 +97,73 @@ public sealed partial class ConnectorsViewModel(IKronosStore store, IConnectorFa
     {
         Selected = null;
         Name = "";
-        Kind = Kinds[0];
-        BaseUrl = Project = UserName = Secret = TimeField = GrantCode = DefaultProjectId = "";
-        BillStatus = "Billable";
-        HasRefreshToken = false;
-        _options = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        WorkItemType = "Task";
         Enabled = true;
+        _existingOptions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        Fields.Clear();
+        Type = Types.FirstOrDefault();
+        Status = "";
         IsEditing = true;
         Message = "";
     }
 
-    private ConnectorConfig BuildConfig()
+    /// <summary>Construit la configuration à partir des champs ; les options non affichées (ex. jetons obtenus) sont conservées.</summary>
+    public ConnectorConfig BuildConfig()
     {
-        var kind = CurrentKind;
-        var options = new Dictionary<string, string>(_options, StringComparer.OrdinalIgnoreCase);
-        void Set(string key, string value)
-        {
-            if (string.IsNullOrWhiteSpace(value)) options.Remove(key);
-            else options[key] = value.Trim();
-        }
-        if (kind == ConnectorKind.Kantree) Set(KantreeConnector.TimeFieldOption, TimeField);
-        if (kind == ConnectorKind.ZohoProjects)
-        {
-            Set(ZohoProjectsConnector.DefaultProjectOption, DefaultProjectId);
-            Set(ZohoProjectsConnector.BillStatusOption, BillStatus);
-        }
-
-        var url = BaseUrl.Trim().TrimEnd('/');
-        if (url.Length == 0)
-            url = kind switch
-            {
-                ConnectorKind.Kantree => "https://kantree.io",
-                ConnectorKind.ZohoProjects => "https://projectsapi.zoho.com",
-                _ => url,
-            };
-
-        return new ConnectorConfig
+        var config = new ConnectorConfig
         {
             Id = Selected?.Id ?? Guid.NewGuid(),
-            Name = string.IsNullOrWhiteSpace(Name) ? Kind?.Label ?? "Connecteur" : Name.Trim(),
-            Kind = kind,
-            BaseUrl = url,
-            Project = Project.Trim(),
-            UserName = UserName.Trim(),
-            Secret = Secret.Trim(),
-            DefaultWorkItemType = WorkItemType.Trim(),
+            Name = string.IsNullOrWhiteSpace(Name) ? Type?.DisplayName ?? "Connecteur" : Name.Trim(),
+            Type = Type?.Type ?? "",
             Enabled = Enabled,
-            Options = options,
+            Options = new Dictionary<string, string>(_existingOptions, StringComparer.OrdinalIgnoreCase),
         };
+        foreach (var field in Fields.Where(f => f.Field.Kind != ConnectorFieldKind.Transient))
+            config.SetValue(field.Field.Key, field.Value);
+        return config;
     }
 
-    private static string? Validate(ConnectorConfig c)
-    {
-        if (!Uri.TryCreate(c.BaseUrl, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
-            return "L'URL doit être une adresse https valide.";
-        if (string.IsNullOrWhiteSpace(c.Secret)) return "Le jeton / secret est obligatoire.";
-        return c.Kind switch
-        {
-            ConnectorKind.Jira when string.IsNullOrWhiteSpace(c.UserName) => "L'e-mail du compte Jira est obligatoire.",
-            ConnectorKind.AzureDevOps when string.IsNullOrWhiteSpace(c.Project) => "Le projet Azure DevOps est obligatoire.",
-            ConnectorKind.Kantree when string.IsNullOrWhiteSpace(c.Project) => "Indiquez au moins un ID d'espace Kantree.",
-            ConnectorKind.ZohoProjects when string.IsNullOrWhiteSpace(c.UserName) => "Le Client ID Zoho est obligatoire.",
-            _ => null,
-        };
-    }
+    private Dictionary<string, string> TransientValues() =>
+        Fields.Where(f => f.Field.Kind == ConnectorFieldKind.Transient && !string.IsNullOrWhiteSpace(f.Value))
+            .ToDictionary(f => f.Field.Key, f => f.Value.Trim());
 
-    /// <summary>Zoho : échange le code Self Client contre un jeton de rafraîchissement, conservé dans les options.</summary>
-    private async Task ExchangeZohoCodeAsync(ConnectorConfig config)
+    /// <summary>Validation puis préparation propre au type (ex. échange d'un code OAuth).</summary>
+    private async Task<ConnectorConfig?> PrepareAsync()
     {
-        if (config.Kind != ConnectorKind.ZohoProjects || string.IsNullOrWhiteSpace(GrantCode)) return;
-        var refresh = await ZohoProjectsConnector.ExchangeGrantCodeAsync(http, config, GrantCode, CancellationToken.None);
-        config.Options[ZohoProjectsConnector.RefreshTokenOption] = refresh;
-        _options[ZohoProjectsConnector.RefreshTokenOption] = refresh;
-        GrantCode = "";
-        HasRefreshToken = true;
+        if (Type is null) { Message = "Choisissez un type d'outil."; return null; }
+        var config = BuildConfig();
+        if (Type.Validate(config) is { } error) { Message = error; return null; }
+
+        await Type.PrepareAsync(config, TransientValues(), CancellationToken.None);
+        _existingOptions = new Dictionary<string, string>(config.Options, StringComparer.OrdinalIgnoreCase);
+        foreach (var f in Fields.Where(f => f.Field.Kind == ConnectorFieldKind.Transient)) f.Value = "";
+        Status = Type.Status(config) ?? "";
+        return config;
     }
 
     [RelayCommand]
-    private async Task TestAsync()
+    private Task TestAsync() => RunAsync(async () =>
     {
-        var config = BuildConfig();
-        if (Validate(config) is { } error) { Message = error; return; }
-        await RunAsync(async () =>
-        {
-            await ExchangeZohoCodeAsync(config);
-            var connector = factory.Create(config);
-            await connector.TestConnectionAsync(CancellationToken.None);
-
-            if (connector is ZohoProjectsConnector zoho && string.IsNullOrWhiteSpace(config.Project))
-            {
-                var portals = await zoho.ListPortalsAsync(CancellationToken.None);
-                Message = "Connexion réussie ✓ — portails : " + string.Join(", ", portals.Select(p => $"{p.Name} (ID {p.Id})")) +
-                          ". Recopiez l'ID dans le champ portail.";
-                return;
-            }
-            var items = await connector.FetchAssignedAsync(CancellationToken.None);
-            Message = $"Connexion réussie ✓ — {items.Count} ticket(s) ouvert(s) disponibles.";
-        });
-    }
+        if (await PrepareAsync() is not { } config) return;
+        Message = await registry.Create(config).TestConnectionAsync(CancellationToken.None);
+    });
 
     [RelayCommand]
-    private async Task SaveAsync()
+    private Task SaveAsync() => RunAsync(async () =>
     {
-        var config = BuildConfig();
-        if (Validate(config) is { } error) { Message = error; return; }
-        await RunAsync(async () =>
-        {
-            await ExchangeZohoCodeAsync(config);
-            if (config.Kind == ConnectorKind.ZohoProjects && config.Option(ZohoProjectsConnector.RefreshTokenOption).Length == 0)
-                Message = "Enregistré, mais aucun jeton Zoho : générez un code Self Client et enregistrez à nouveau.";
-
-            await store.SaveConnectorAsync(config);
-            await LoadAsync();
-            Selected = Items.FirstOrDefault(i => i.Id == config.Id);
-            ConnectorsChanged?.Invoke(this, EventArgs.Empty);
-            var count = await sync.RefreshWorkItemsAsync(CancellationToken.None);
-            if (string.IsNullOrEmpty(Message) || Message.StartsWith("Enregistré ✓"))
-                Message = $"Enregistré ✓ — {count} ticket(s) disponibles hors ligne.";
-        });
-    }
+        if (await PrepareAsync() is not { } config) return;
+        await store.SaveConnectorAsync(config);
+        await LoadAsync();
+        Selected = Items.FirstOrDefault(i => i.Id == config.Id);
+        ConnectorsChanged?.Invoke(this, EventArgs.Empty);
+        var count = await sync.RefreshWorkItemsAsync(CancellationToken.None);
+        Message = $"Enregistré ✓ — {count} ticket(s) disponibles hors ligne.";
+    });
 
     [RelayCommand]
     private async Task DeleteAsync()
     {
         if (Selected is null) return;
-        if (MessageBox.Show($"Supprimer le connecteur « {Selected.Name} » ? Les saisies déjà faites sont conservées.",
-                "Kronos", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+        if (!dialogs.Confirm($"Supprimer le connecteur « {Selected.Name} » ? Les saisies déjà faites sont conservées.", warning: true)) return;
         await store.DeleteConnectorAsync(Selected.Id);
         IsEditing = false;
         Selected = null;

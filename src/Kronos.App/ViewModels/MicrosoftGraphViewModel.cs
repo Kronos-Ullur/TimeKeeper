@@ -1,26 +1,26 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Kronos.App.Services;
 using Kronos.Core.Abstractions;
-using Kronos.Infrastructure.Graph;
+using Kronos.Core.Models;
 
 namespace Kronos.App.ViewModels;
 
+/// <summary>Connexion Microsoft 365 ; ne dépend que de l'abstraction <see cref="IMicrosoft365Session"/>.</summary>
 public sealed partial class MicrosoftGraphViewModel : ObservableObject
 {
-    private readonly IKronosStore _store;
-    private readonly GraphAuthService _auth;
-    private readonly GraphDiagnostics _diagnostics;
+    private readonly ISettingsStore _store;
+    private readonly IMicrosoft365Session _session;
 
-    public MicrosoftGraphViewModel(IKronosStore store, GraphAuthService auth, GraphDiagnostics diagnostics)
+    public MicrosoftGraphViewModel(ISettingsStore store, IMicrosoft365Session session, IUiDispatcher ui)
     {
         _store = store;
-        _auth = auth;
-        _diagnostics = diagnostics;
-        auth.StateChanged += (_, _) => TodayViewModel.OnUi(RefreshState);
+        _session = session;
+        session.StateChanged += (_, _) => ui.Post(RefreshState);
     }
 
-    public ObservableCollection<GraphFeatureCheck> Checks { get; } = [];
+    public ObservableCollection<FeatureCheck> Checks { get; } = [];
 
     [ObservableProperty] private bool _enabled;
     [ObservableProperty] private string _clientId = "";
@@ -33,10 +33,10 @@ public sealed partial class MicrosoftGraphViewModel : ObservableObject
     [ObservableProperty] private string _message = "";
     [ObservableProperty] private bool _isBusy;
 
-    /// <summary>Déclenché après connexion / déconnexion / changement de configuration (relance de la détection).</summary>
+    /// <summary>Déclenché après connexion / déconnexion / changement de configuration.</summary>
     public event EventHandler? ConfigurationChanged;
 
-    public string Scopes => string.Join(", ", BuildSettingsPreview().Scopes);
+    public string Scopes => string.Join(", ", BuildSettings().Scopes);
 
     partial void OnUsePresenceChanged(bool value) => OnPropertyChanged(nameof(Scopes));
     partial void OnUseCalendarChanged(bool value) => OnPropertyChanged(nameof(Scopes));
@@ -56,15 +56,15 @@ public sealed partial class MicrosoftGraphViewModel : ObservableObject
 
     private void RefreshState()
     {
-        IsSignedIn = _auth.IsSignedIn;
-        AccountText = !_auth.Settings.IsConfigured
+        IsSignedIn = _session.IsSignedIn;
+        AccountText = !_session.IsConfigured
             ? "Non configuré — Kronos fonctionne en mode dégradé (micro + Outlook classique)."
-            : _auth.IsSignedIn
-                ? $"Connecté en tant que {_auth.AccountName}"
+            : _session.IsSignedIn
+                ? $"Connecté en tant que {_session.AccountName}"
                 : "Non connecté — mode dégradé en attendant la connexion.";
     }
 
-    private Core.Models.GraphSettings BuildSettingsPreview() => new()
+    private GraphSettings BuildSettings() => new()
     {
         Enabled = Enabled,
         ClientId = ClientId.Trim(),
@@ -82,11 +82,9 @@ public sealed partial class MicrosoftGraphViewModel : ObservableObject
             return false;
         }
         var settings = await _store.GetSettingsAsync();
-        var preview = BuildSettingsPreview();
-        preview.LastCallSync = settings.Graph.LastCallSync;
-        settings.Graph = preview;
+        settings.Graph = BuildSettings();
         await _store.SaveSettingsAsync(settings);
-        await _auth.ConfigureAsync(preview);
+        await _session.ConfigureAsync(settings.Graph);
         ConfigurationChanged?.Invoke(this, EventArgs.Empty);
         return true;
     }
@@ -103,7 +101,7 @@ public sealed partial class MicrosoftGraphViewModel : ObservableObject
         Enabled = true;
         if (!await SaveSettingsAsync()) return;
         Message = "Connexion dans votre navigateur…";
-        var user = await _auth.SignInAsync(CancellationToken.None);
+        var user = await _session.SignInAsync(CancellationToken.None);
         Message = $"Connecté ({user}). Vérification des permissions…";
         await CheckCoreAsync();
         ConfigurationChanged?.Invoke(this, EventArgs.Empty);
@@ -112,7 +110,7 @@ public sealed partial class MicrosoftGraphViewModel : ObservableObject
     [RelayCommand]
     private Task SignOutAsync() => RunAsync(async () =>
     {
-        await _auth.SignOutAsync();
+        await _session.SignOutAsync();
         Checks.Clear();
         Message = "Déconnecté : mode dégradé.";
         ConfigurationChanged?.Invoke(this, EventArgs.Empty);
@@ -124,7 +122,7 @@ public sealed partial class MicrosoftGraphViewModel : ObservableObject
     private async Task CheckCoreAsync()
     {
         Checks.Clear();
-        foreach (var check in await _diagnostics.RunAsync(CancellationToken.None)) Checks.Add(check);
+        foreach (var check in await _session.CheckFeaturesAsync(CancellationToken.None)) Checks.Add(check);
         var failed = Checks.Count(c => !c.Ok);
         Message = failed == 0
             ? "Toutes les fonctions Microsoft 365 sont opérationnelles ✓"
@@ -135,7 +133,7 @@ public sealed partial class MicrosoftGraphViewModel : ObservableObject
     {
         IsBusy = true;
         try { await action(); }
-        catch (GraphException ex) { Message = ex.Message; }
+        catch (Microsoft365Exception ex) { Message = ex.Message; }
         finally
         {
             IsBusy = false;

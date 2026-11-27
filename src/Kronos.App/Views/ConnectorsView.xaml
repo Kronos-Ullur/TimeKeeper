@@ -26,58 +26,38 @@
             </ListBox>
         </DockPanel>
 
-        <Border Grid.Column="2" Style="{StaticResource Card}" VerticalAlignment="Top"
-                Visibility="{Binding IsEditing, Converter={StaticResource BoolToVis}}">
+        <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto"
+                      Visibility="{Binding IsEditing, Converter={StaticResource BoolToVis}}">
+        <Border Style="{StaticResource Card}" VerticalAlignment="Top">
             <StackPanel>
                 <TextBlock Text="Type d'outil" Style="{StaticResource Label}" Margin="0,0,0,3" />
-                <ComboBox ItemsSource="{Binding Kinds}" SelectedItem="{Binding Kind}" />
+                <ComboBox ItemsSource="{Binding Types}" SelectedItem="{Binding Type}" DisplayMemberPath="DisplayName" />
                 <TextBlock Text="{Binding Help}" Style="{StaticResource Hint}" Margin="0,6,0,0" />
 
                 <TextBlock Text="Nom affiché" Style="{StaticResource Label}" />
                 <TextBox Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" />
 
-                <TextBlock Text="{Binding UrlLabel}" Style="{StaticResource Label}" TextWrapping="Wrap" />
-                <TextBox Text="{Binding BaseUrl, UpdateSourceTrigger=PropertyChanged}" />
+                <!-- Champs fournis par le descripteur du type d'outil -->
+                <ItemsControl ItemsSource="{Binding Fields}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel>
+                                <TextBlock Text="{Binding Label}" Style="{StaticResource Label}" TextWrapping="Wrap" />
+                                <TextBox Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}"
+                                         Visibility="{Binding IsText, Converter={StaticResource BoolToVis}}" />
+                                <PasswordBox views:PasswordBinding.Password="{Binding Value, Mode=TwoWay}"
+                                             Visibility="{Binding IsSecret, Converter={StaticResource BoolToVis}}" />
+                                <ComboBox ItemsSource="{Binding Choices}" SelectedItem="{Binding Value}" Width="180" HorizontalAlignment="Left"
+                                          Visibility="{Binding IsChoice, Converter={StaticResource BoolToVis}}" />
+                                <TextBlock Text="{Binding Hint}" Style="{StaticResource Hint}" Margin="0,2,0,0"
+                                           Visibility="{Binding HasHint, Converter={StaticResource BoolToVis}}" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
 
-                <StackPanel Visibility="{Binding ShowUserName, Converter={StaticResource BoolToVis}}">
-                    <TextBlock Text="{Binding UserNameLabel}" Style="{StaticResource Label}" />
-                    <TextBox Text="{Binding UserName, UpdateSourceTrigger=PropertyChanged}" />
-                </StackPanel>
-
-                <TextBlock Text="{Binding SecretLabel}" Style="{StaticResource Label}" />
-                <PasswordBox views:PasswordBinding.Password="{Binding Secret, Mode=TwoWay}" />
-
-                <!-- Zoho : code Self Client échangé contre un jeton de rafraîchissement -->
-                <StackPanel Visibility="{Binding IsZoho, Converter={StaticResource BoolToVis}}">
-                    <TextBlock Style="{StaticResource Label}" TextWrapping="Wrap">
-                        <Run Text="Code « Self Client » (scopes :" />
-                        <Run Text="{Binding ZohoScopes, Mode=OneWay}" FontFamily="Consolas" />
-                        <Run Text=")" />
-                    </TextBlock>
-                    <TextBox Text="{Binding GrantCode, UpdateSourceTrigger=PropertyChanged}" FontFamily="Consolas" />
-                    <TextBlock Style="{StaticResource Hint}" Margin="0,3,0,0" Text="✓ Jeton de rafraîchissement enregistré (un nouveau code n'est nécessaire qu'en cas de révocation)."
-                               Visibility="{Binding HasRefreshToken, Converter={StaticResource BoolToVis}}" />
-                </StackPanel>
-
-                <TextBlock Text="{Binding ProjectLabel}" Style="{StaticResource Label}" />
-                <TextBox Text="{Binding Project, UpdateSourceTrigger=PropertyChanged}" />
-
-                <StackPanel Visibility="{Binding IsZoho, Converter={StaticResource BoolToVis}}">
-                    <TextBlock Text="ID du projet où créer les tâches depuis Kronos (facultatif)" Style="{StaticResource Label}" />
-                    <TextBox Text="{Binding DefaultProjectId, UpdateSourceTrigger=PropertyChanged}" />
-                    <TextBlock Text="Statut de facturation des temps" Style="{StaticResource Label}" />
-                    <ComboBox ItemsSource="{Binding BillStatuses}" SelectedItem="{Binding BillStatus}" Width="160" HorizontalAlignment="Left" />
-                </StackPanel>
-
-                <StackPanel Visibility="{Binding IsKantree, Converter={StaticResource BoolToVis}}">
-                    <TextBlock Text="Champ numérique où cumuler les heures (facultatif, ex. « Temps passé »)" Style="{StaticResource Label}" />
-                    <TextBox Text="{Binding TimeField, UpdateSourceTrigger=PropertyChanged}" />
-                </StackPanel>
-
-                <StackPanel Visibility="{Binding ShowWorkItemType, Converter={StaticResource BoolToVis}}">
-                    <TextBlock Text="Type de ticket créé depuis Kronos" Style="{StaticResource Label}" />
-                    <TextBox Text="{Binding WorkItemType, UpdateSourceTrigger=PropertyChanged}" ToolTip="Ex. Task, Tâche, Bug, User Story" />
-                </StackPanel>
+                <TextBlock Text="{Binding Status}" Style="{StaticResource Hint}" Margin="0,8,0,0"
+                           Visibility="{Binding Status, Converter={x:Static views:Converters.NotEmptyToVisible}}" />
                 <CheckBox Content="Actif" IsChecked="{Binding Enabled}" Margin="0,10,0,0" />
 
                 <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
@@ -90,5 +70,6 @@
                 <TextBlock Text="{Binding Message}" TextWrapping="Wrap" Margin="0,8,0,0" Foreground="{StaticResource Accent}" />
             </StackPanel>
         </Border>
+        </ScrollViewer>
     </Grid>
 </UserControl>

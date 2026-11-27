@@ -11,7 +11,7 @@ public class KantreeConnectorTests
     private readonly ScriptedHandler _handler = new();
     private readonly ConnectorConfig _config = new()
     {
-        Name = "Kantree", Kind = ConnectorKind.Kantree, BaseUrl = "https://acme.kantree.io", Project = "77", Secret = "key",
+        Name = "Kantree", Type = "kantree", BaseUrl = "https://acme.kantree.io", Project = "77", Secret = "key",
     };
 
     private KantreeConnector Connector => new(new HttpClient(_handler), _config);
@@ -106,18 +106,15 @@ public class KantreeConnectorTests
     }
 }
 
-public sealed class ZohoProjectsConnectorTests : IDisposable
+public sealed class ZohoProjectsConnectorTests
 {
     private readonly ScriptedHandler _handler = new();
     private readonly ConnectorConfig _config = new()
     {
-        Name = "Zoho", Kind = ConnectorKind.ZohoProjects, BaseUrl = "https://projectsapi.zoho.eu", Project = "647154632",
+        Name = "Zoho", Type = "zoho-projects", BaseUrl = "https://projectsapi.zoho.eu", Project = "647154632",
         UserName = "1000.CLIENT", Secret = "secret",
         Options = new(StringComparer.OrdinalIgnoreCase) { [ZohoProjectsConnector.RefreshTokenOption] = "refresh-1" },
     };
-
-    public ZohoProjectsConnectorTests() => ZohoProjectsConnector.ResetTokenCache();
-    public void Dispose() => ZohoProjectsConnector.ResetTokenCache();
 
     private ZohoProjectsConnector Connector => new(new HttpClient(_handler), _config);
 
@@ -250,7 +247,7 @@ public sealed class ConnectorOptionsStoreTests : IDisposable
     [Fact]
     public async Task Options_and_work_item_reference_roundtrip()
     {
-        var config = new ConnectorConfig { Name = "Zoho", Kind = ConnectorKind.ZohoProjects, BaseUrl = "https://projectsapi.zoho.eu", Secret = "s" };
+        var config = new ConnectorConfig { Name = "Zoho", Type = "zoho-projects", BaseUrl = "https://projectsapi.zoho.eu", Secret = "s" };
         config.Options[ZohoProjectsConnector.RefreshTokenOption] = "refresh";
         await _db.Store.SaveConnectorAsync(config);
 

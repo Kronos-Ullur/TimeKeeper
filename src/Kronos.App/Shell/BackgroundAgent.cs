@@ -1,10 +1,9 @@
 using System.Windows.Threading;
+using Kronos.App.Services;
 using Kronos.App.ViewModels;
 using Kronos.Core.Abstractions;
 using Kronos.Core.Models;
 using Kronos.Core.Services;
-using Kronos.Infrastructure.Graph;
-using Kronos.Infrastructure.Teams;
 using Microsoft.Win32;
 
 namespace Kronos.App.Shell;
@@ -20,11 +19,17 @@ public sealed class BackgroundAgent : IDisposable
     private static readonly TimeSpan CallHistoryInterval = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan CallHistoryFirstLookback = TimeSpan.FromDays(3);
 
-    private readonly IKronosStore _store;
+    private readonly ISettingsStore _settings;
+    private readonly IRuntimeStateStore _runtime;
+    private readonly ITimeEntryRepository _entries;
+    private readonly IWorkItemRepository _workItems;
+    private readonly IAlertLog _alerts;
+    private readonly IUiDispatcher _ui;
     private readonly TimerService _timer;
     private readonly SyncService _sync;
     private readonly MeetingTracker _tracker;
-    private readonly HybridMeetingDetector _detector;
+    private readonly IMeetingDetector _detector;
+    private readonly IDetectionModeProvider _mode;
     private readonly ICallHistorySource _history;
     private readonly MeetingService _meetings;
     private readonly INotifier _notifier;
@@ -44,11 +49,18 @@ public sealed class BackgroundAgent : IDisposable
     private DateTime? _lockedAt;
     private RunningTimer? _pausedForCall;
 
-    public BackgroundAgent(IKronosStore store, TimerService timer, SyncService sync, TimeEntryService entries,
-        MeetingTracker tracker, HybridMeetingDetector detector, ICallHistorySource history, MeetingService meetings,
-        INotifier notifier, IClock clock, MainViewModel vm)
+    public BackgroundAgent(ISettingsStore settings, IRuntimeStateStore runtime, ITimeEntryRepository entryStore,
+        IWorkItemRepository workItems, IAlertLog alerts, TimerService timer, SyncService sync, TimeEntryService entries,
+        MeetingTracker tracker, IMeetingDetector detector, IDetectionModeProvider mode, ICallHistorySource history,
+        MeetingService meetings, INotifier notifier, IClock clock, MainViewModel vm, IUiDispatcher ui)
     {
-        _store = store;
+        _settings = settings;
+        _runtime = runtime;
+        _entries = entryStore;
+        _workItems = workItems;
+        _alerts = alerts;
+        _ui = ui;
+        _mode = mode;
         _timer = timer;
         _sync = sync;
         _tracker = tracker;
@@ -83,7 +95,7 @@ public sealed class BackgroundAgent : IDisposable
         try
         {
             var now = _clock.Now;
-            var settings = await _store.GetSettingsAsync();
+            var settings = await _settings.GetSettingsAsync();
 
             if (settings.TeamsDetectionEnabled) await DetectCallsAsync(settings);
 
@@ -129,8 +141,8 @@ public sealed class BackgroundAgent : IDisposable
         try { snapshot = await _detector.ProbeAsync(CancellationToken.None); }
         catch { return; }
 
-        _vm.Meetings.DetectionMode = _detector.Mode;
-        _vm.Meetings.IsDegraded = !_detector.UsingGraph;
+        _vm.Meetings.DetectionMode = _mode.Mode;
+        _vm.Meetings.IsDegraded = !_mode.UsingPrimarySource;
 
         var wasInCall = _tracker.InCall;
         var meeting = _tracker.Update(snapshot, TimeSpan.FromMinutes(settings.MinMeetingMinutes));
@@ -159,7 +171,7 @@ public sealed class BackgroundAgent : IDisposable
             if (_pausedForCall is { } paused)
             {
                 _pausedForCall = null;
-                var item = paused.WorkItemKey is null ? null : await _store.GetWorkItemAsync(paused.WorkItemKey);
+                var item = paused.WorkItemKey is null ? null : await _workItems.GetWorkItemAsync(paused.WorkItemKey);
                 await _timer.StartAsync(item, paused.Comment);
             }
         }
@@ -172,28 +184,25 @@ public sealed class BackgroundAgent : IDisposable
     /// <summary>Historique Graph : durée exacte, participants, et appels manqués pendant que Kronos était fermé.</summary>
     private async Task SyncCallHistoryAsync()
     {
-        var settings = await _store.GetSettingsAsync();
-        var since = (settings.Graph.LastCallSync ?? _clock.Now - CallHistoryFirstLookback) - TimeSpan.FromMinutes(15);
+        var since = ((await _runtime.GetLastCallSyncAsync()) ?? _clock.Now - CallHistoryFirstLookback) - TimeSpan.FromMinutes(15);
         try
         {
             var calls = await _history.GetCallsAsync(since, CancellationToken.None);
             var added = await _meetings.ReconcileAsync(calls);
 
-            settings = await _store.GetSettingsAsync(); // relire : ne pas écraser le chronomètre
-            settings.Graph.LastCallSync = _clock.Now;
-            await _store.SaveSettingsAsync(settings);
+            await _runtime.SetLastCallSyncAsync(_clock.Now);
             _graphSessionWarned = false;
 
             if (added > 0)
                 _notifier.Notify("Appels Teams retrouvés",
                     $"{added} appel(s) ou réunion(s) récupérés depuis Microsoft 365, à imputer.", NotificationTarget.Meetings);
         }
-        catch (GraphAuthRequiredException ex) when (!_graphSessionWarned)
+        catch (Microsoft365AuthRequiredException ex) when (!_graphSessionWarned)
         {
             _graphSessionWarned = true;
             _notifier.Notify("Microsoft 365 — reconnexion nécessaire", $"{ex.Message} Mode dégradé en attendant.", NotificationTarget.Meetings);
         }
-        catch (GraphException)
+        catch (Microsoft365Exception)
         {
             // Hors ligne / permission refusée : le mode dégradé couvre la détection, on réessaiera.
         }
@@ -215,12 +224,12 @@ public sealed class BackgroundAgent : IDisposable
         var today = DateOnly.FromDateTime(now);
         var from = ReportService.StartOfWeek(today);
         if (AlertEvaluator.PreviousWorkingDay(settings, today) is { } prev && prev < from) from = prev;
-        var entries = await _store.GetEntriesAsync(from, today);
+        var entries = await _entries.GetEntriesAsync(from, today);
 
         foreach (var alert in AlertEvaluator.Evaluate(settings, entries, now))
         {
-            if (await _store.WasAlertSentAsync(alert.RuleId, alert.ForDate)) continue;
-            await _store.MarkAlertSentAsync(alert.RuleId, alert.ForDate);
+            if (await _alerts.WasAlertSentAsync(alert.RuleId, alert.ForDate)) continue;
+            await _alerts.MarkAlertSentAsync(alert.RuleId, alert.ForDate);
             _notifier.Notify("Kronos — saisie des temps", alert.Message,
                 alert.Kind == AlertKind.NoTimeYesterday ? NotificationTarget.History : NotificationTarget.Today);
         }
@@ -237,9 +246,9 @@ public sealed class BackgroundAgent : IDisposable
         {
             _lockedAt = null;
             var now = _clock.Now;
-            TodayViewModel.OnUi(async () =>
+            _ui.Post(async () =>
             {
-                var settings = await _store.GetSettingsAsync();
+                var settings = await _settings.GetSettingsAsync();
                 if (!_timer.IsRunning || now - locked < TimeSpan.FromMinutes(settings.IdleWarningMinutes)) return;
                 _vm.Today.ReportIdle(locked, now);
                 _notifier.Notify("Bon retour !",

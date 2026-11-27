@@ -5,6 +5,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
+    <!-- Les ViewModels WPF sont testés sans fenêtre grâce aux services d'interface abstraits. -->
+    <UseWPF>true</UseWPF>
   </PropertyGroup>
 
   <ItemGroup>
@@ -16,11 +18,14 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <Using Include="System.IO" />
+    <Using Include="System.Net.Http" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Kronos.Core\Kronos.Core.csproj" />
     <ProjectReference Include="..\..\src\Kronos.Infrastructure\Kronos.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Kronos.App\Kronos.App.csproj" />
   </ItemGroup>
 
 </Project>

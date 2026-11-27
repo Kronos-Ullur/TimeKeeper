@@ -72,16 +72,36 @@ Si le tenant interdit le consentement utilisateur, un administrateur peut accord
   échangé par Kronos contre un jeton de rafraîchissement chiffré. Tâches « Mes tâches » du portail ; le temps est
   enregistré en *time log* (`hh:mm`, facturable ou non).
 
-Les jetons sont chiffrés avec DPAPI (compte Windows courant). Ajouter un outil (Kantree, Zoho…) =
-implémenter `IProjectConnector` et l'enregistrer dans `ConnectorFactory`.
+Les jetons sont chiffrés avec DPAPI (compte Windows courant).
+
+**Ajouter un outil** : écrire un connecteur (`IProjectConnector`, en général en héritant de `ConnectorBase`) et son
+descripteur (`IConnectorDescriptor` : libellés, champs de configuration, validation, préparation OAuth éventuelle),
+puis l'ajouter à `ConnectorRegistry.BuiltIn`. L'écran Connecteurs se construit à partir des champs du descripteur :
+ni le cœur ni l'interface ne changent.
 
 ## Architecture
 
 ```
-src/Kronos.Core            Domaine et règles métier, sans dépendance (testable)
-src/Kronos.Infrastructure  SQLite, DPAPI, connecteurs HTTP, Microsoft Graph (MSAL), détection locale Teams, Outlook COM
-src/Kronos.App             WPF (MVVM, CommunityToolkit.Mvvm), icône système, agent de fond
-tests/Kronos.Tests         xUnit : règles, services sur SQLite réel, connecteurs sur HTTP simulé
+src/Kronos.Core            Domaine, règles métier et abstractions — aucune dépendance (ni SQLite, ni HTTP, ni WPF)
+src/Kronos.Infrastructure  Implémentations : SQLite, DPAPI, connecteurs HTTP + descripteurs, Microsoft Graph (MSAL),
+                           détection locale Teams, Outlook COM
+src/Kronos.App             WPF (MVVM, CommunityToolkit.Mvvm), services d'interface, icône système, agent de fond ;
+                           App.xaml.cs = Composition Root (Microsoft.Extensions.DependencyInjection)
+tests/Kronos.Tests         xUnit : règles, services sur SQLite réel, connecteurs sur HTTP simulé, ViewModels,
+                           règles d'architecture (sens des dépendances)
 ```
 
+Dépendances : `App → Infrastructure → Core` et `App → Core`. Seul `App.xaml.cs` connaît les classes concrètes de
+l'infrastructure ; un test d'architecture vérifie que le cœur ne référence rien et que les ViewModels ne dépendent
+que d'abstractions.
+
+| Principe / pattern | Mise en œuvre |
+|---|---|
+| Inversion de dépendances | Interfaces déclarées dans Core, implémentées dans Infrastructure, assemblées par le conteneur d'injection |
+| Ségrégation des interfaces | Un dépôt par agrégat : `ITimeEntryRepository`, `IWorkItemRepository`, `IConnectorRepository`, `IMeetingRepository`, `ISettingsStore`, `IRuntimeStateStore`, `IAlertLog` |
+| Ouvert / fermé | Registre de descripteurs (`IConnectorRegistry`) : un nouvel outil n'impose aucune modification ailleurs |
+| Adapter + Template Method | Chaque outil adapte son API à `IProjectConnector` ; `ConnectorBase` factorise HTTP, erreurs et test de connexion |
+| Strategy avec repli | `HybridMeetingDetector` (Graph → micro), `FallbackCalendarReader` (Graph → Outlook) |
+| Abstractions d'interface | `IDialogService`, `IUiDispatcher`, `IStartupRegistration`, `IMicrosoft365Session` : ViewModels testables sans fenêtre |
+| Séparation préférences / état | Le chronomètre en cours et la dernière synchro d'appels sont stockés à part des préférences (`IRuntimeStateStore`) |
 Données : `%LOCALAPPDATA%\Kronos\kronos.db` (erreurs : `errors.log` dans le même dossier).

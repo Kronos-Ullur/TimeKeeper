@@ -34,7 +34,7 @@ public sealed class FakeConnector : IProjectConnector
     public Func<string, TimeEntry, string>? OnLog { get; set; }
     public List<RemoteWorkItem> Assigned { get; } = [];
 
-    public Task TestConnectionAsync(CancellationToken ct) => Task.CompletedTask;
+    public Task<string> TestConnectionAsync(CancellationToken ct) => Task.FromResult("ok");
     public Task<IReadOnlyList<RemoteWorkItem>> FetchAssignedAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<RemoteWorkItem>>(Assigned);
     public Task<IReadOnlyList<RemoteWorkItem>> SearchAsync(string text, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<RemoteWorkItem>>(Assigned.Where(a => a.Title.Contains(text, StringComparison.OrdinalIgnoreCase)).ToList());

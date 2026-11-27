@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Kronos.Core.Abstractions;
 using Kronos.Core.Models;
 using Microsoft.Data.Sqlite;
@@ -7,9 +8,16 @@ using Microsoft.Data.Sqlite;
 namespace Kronos.Infrastructure.Persistence;
 
 /// <summary>Base SQLite locale : source de vérité, utilisable sans réseau.</summary>
-public sealed class SqliteKronosStore : IKronosStore
+public sealed class SqliteKronosStore :
+    ITimeEntryRepository, IWorkItemRepository, IConnectorRepository, IMeetingRepository,
+    ISettingsStore, IRuntimeStateStore, IAlertLog
 {
     private const string SettingsKey = "settings";
+    private const string RunningTimerKey = "runtime.timer";
+    private const string LastCallSyncKey = "runtime.lastCallSync";
+
+    /// <summary>Types numériques de la v1 → identifiants de descripteurs.</summary>
+    private static readonly string[] LegacyKinds = ["", "jira", "azure-devops", "kantree", "zoho-projects"];
     private readonly string _connectionString;
     private readonly ISecretProtector _protector;
 
@@ -56,6 +64,11 @@ public sealed class SqliteKronosStore : IKronosStore
         // v3 : connecteurs Kantree / Zoho
         AddColumnIfMissing(c, "connectors", "options", "TEXT NOT NULL DEFAULT ''");
         AddColumnIfMissing(c, "work_items", "reference", "TEXT NULL");
+
+        // v4 : type de connecteur textuel (registre extensible)
+        AddColumnIfMissing(c, "connectors", "type", "TEXT NOT NULL DEFAULT ''");
+        for (int i = 1; i < LegacyKinds.Length; i++)
+            Exec(c, $"UPDATE connectors SET type = '{LegacyKinds[i]}' WHERE type = '' AND kind = {i}");
     }
 
     private static void AddColumnIfMissing(SqliteConnection c, string table, string column, string definition)
@@ -170,11 +183,11 @@ public sealed class SqliteKronosStore : IKronosStore
     // ---------- Connecteurs ----------
 
     public Task<IReadOnlyList<ConnectorConfig>> GetConnectorsAsync() =>
-        QueryAsync("SELECT id, name, kind, base_url, project, user_name, secret, work_item_type, enabled, options FROM connectors ORDER BY name", r => new ConnectorConfig
+        QueryAsync("SELECT id, name, type, base_url, project, user_name, secret, work_item_type, enabled, options FROM connectors ORDER BY name", r => new ConnectorConfig
         {
             Id = Guid.Parse(r.GetString(0)),
             Name = r.GetString(1),
-            Kind = (ConnectorKind)r.GetInt32(2),
+            Type = r.GetString(2),
             BaseUrl = r.GetString(3),
             Project = r.GetString(4),
             UserName = r.GetString(5),
@@ -197,12 +210,12 @@ public sealed class SqliteKronosStore : IKronosStore
     }
 
     public Task SaveConnectorAsync(ConnectorConfig c) => ExecAsync("""
-        INSERT INTO connectors (id, name, kind, base_url, project, user_name, secret, work_item_type, enabled, options)
-        VALUES ($id,$n,$k,$u,$p,$un,$s,$t,$e,$o)
-        ON CONFLICT(id) DO UPDATE SET name=$n, kind=$k, base_url=$u, project=$p, user_name=$un, secret=$s,
+        INSERT INTO connectors (id, name, kind, type, base_url, project, user_name, secret, work_item_type, enabled, options)
+        VALUES ($id,$n,0,$k,$u,$p,$un,$s,$t,$e,$o)
+        ON CONFLICT(id) DO UPDATE SET name=$n, type=$k, base_url=$u, project=$p, user_name=$un, secret=$s,
             work_item_type=$t, enabled=$e, options=$o
         """,
-        ("$id", c.Id.ToString()), ("$n", c.Name), ("$k", (int)c.Kind), ("$u", c.BaseUrl.Trim().TrimEnd('/')),
+        ("$id", c.Id.ToString()), ("$n", c.Name), ("$k", c.Type), ("$u", c.BaseUrl.Trim().TrimEnd('/')),
         ("$p", c.Project.Trim()), ("$un", c.UserName.Trim()), ("$s", _protector.Protect(c.Secret)),
         ("$t", string.IsNullOrWhiteSpace(c.DefaultWorkItemType) ? "Task" : c.DefaultWorkItemType.Trim()),
         ("$e", c.Enabled ? 1 : 0),
@@ -239,15 +252,46 @@ public sealed class SqliteKronosStore : IKronosStore
 
     public async Task<KronosSettings> GetSettingsAsync()
     {
-        await using var c = Open();
-        await using var cmd = Command(c, "SELECT value FROM kv WHERE key = $k", ("$k", SettingsKey));
-        var json = await cmd.ExecuteScalarAsync() as string;
+        var json = await GetValueAsync(SettingsKey);
         return json is null ? new KronosSettings() : JsonSerializer.Deserialize<KronosSettings>(json) ?? new KronosSettings();
     }
 
-    public Task SaveSettingsAsync(KronosSettings settings) =>
-        ExecAsync("INSERT INTO kv VALUES ($k, $v) ON CONFLICT(key) DO UPDATE SET value = $v",
-            ("$k", SettingsKey), ("$v", JsonSerializer.Serialize(settings)));
+    public Task SaveSettingsAsync(KronosSettings settings) => SetValueAsync(SettingsKey, JsonSerializer.Serialize(settings));
+
+    // ---------- État d'exécution ----------
+
+    public async Task<RunningTimer?> GetRunningTimerAsync()
+    {
+        var json = await GetValueAsync(RunningTimerKey);
+        if (json is not null) return json.Length == 0 ? null : JsonSerializer.Deserialize<RunningTimer>(json);
+
+        // Reprise de la v1 : le chronomètre était stocké dans les préférences.
+        var legacy = await GetValueAsync(SettingsKey);
+        var node = legacy is null ? null : JsonNode.Parse(legacy)?["RunningTimer"];
+        return node is null ? null : node.Deserialize<RunningTimer>();
+    }
+
+    public Task SetRunningTimerAsync(RunningTimer? timer) =>
+        SetValueAsync(RunningTimerKey, timer is null ? "" : JsonSerializer.Serialize(timer));
+
+    public async Task<DateTime?> GetLastCallSyncAsync() =>
+        await GetValueAsync(LastCallSyncKey) is { Length: > 0 } s
+            ? DateTime.ParseExact(s, "yyyy-MM-ddTHH:mm:ss.fff", CultureInfo.InvariantCulture)
+            : null;
+
+    public Task SetLastCallSyncAsync(DateTime value) => SetValueAsync(LastCallSyncKey, T(value)!);
+
+    private async Task<string?> GetValueAsync(string key)
+    {
+        await using var c = Open();
+        await using var cmd = Command(c, "SELECT value FROM kv WHERE key = $k", ("$k", key));
+        return await cmd.ExecuteScalarAsync() as string;
+    }
+
+    private Task SetValueAsync(string key, string value) =>
+        ExecAsync("INSERT INTO kv VALUES ($k, $v) ON CONFLICT(key) DO UPDATE SET value = $v", ("$k", key), ("$v", value));
+
+    // ---------- Alertes ----------
 
     public async Task<bool> WasAlertSentAsync(Guid ruleId, DateOnly date)
     {

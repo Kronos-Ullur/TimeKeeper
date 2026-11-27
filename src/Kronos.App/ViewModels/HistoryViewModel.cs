@@ -4,9 +4,9 @@ using System.IO;
 using System.Text;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Kronos.App.Services;
 using Kronos.Core.Abstractions;
 using Kronos.Core.Services;
-using Microsoft.Win32;
 
 namespace Kronos.App.ViewModels;
 
@@ -15,17 +15,22 @@ public sealed record BarRow(string Label, string Value, double BarWidth, bool Hi
 public sealed partial class HistoryViewModel : ObservableObject
 {
     private const double MaxBar = 260;
-    private readonly IKronosStore _store;
+    private readonly ITimeEntryRepository _store;
+    private readonly ISettingsStore _settings;
     private readonly IClock _clock;
+    private readonly IDialogService _dialogs;
 
-    public HistoryViewModel(IKronosStore store, TimeEntryService entries, IClock clock)
+    public HistoryViewModel(ITimeEntryRepository store, ISettingsStore settings, TimeEntryService entries, IClock clock,
+        IUiDispatcher ui, IDialogService dialogs)
     {
         _store = store;
+        _settings = settings;
         _clock = clock;
+        _dialogs = dialogs;
         var monday = ReportService.StartOfWeek(DateOnly.FromDateTime(clock.Now));
         _from = monday.ToDateTime(TimeOnly.MinValue);
         _to = monday.AddDays(6).ToDateTime(TimeOnly.MinValue);
-        entries.EntriesChanged += (_, _) => TodayViewModel.OnUi(() => _ = LoadAsync());
+        entries.EntriesChanged += (_, _) => ui.Post(() => _ = LoadAsync());
     }
 
     public ObservableCollection<BarRow> Days { get; } = [];
@@ -49,7 +54,7 @@ public sealed partial class HistoryViewModel : ObservableObject
         if (To < From) return;
         var from = DateOnly.FromDateTime(From);
         var to = DateOnly.FromDateTime(To);
-        var settings = await _store.GetSettingsAsync();
+        var settings = await _settings.GetSettingsAsync();
         var entries = await _store.GetEntriesAsync(from, to);
         var report = ReportService.Build(entries, from, to, settings);
 
@@ -120,12 +125,8 @@ public sealed partial class HistoryViewModel : ObservableObject
     [RelayCommand]
     private async Task ExportCsvAsync()
     {
-        var dialog = new SaveFileDialog
-        {
-            FileName = $"kronos_{From:yyyyMMdd}_{To:yyyyMMdd}.csv",
-            Filter = "CSV (*.csv)|*.csv",
-        };
-        if (dialog.ShowDialog() != true) return;
+        var path = _dialogs.AskSaveFile($"kronos_{From:yyyyMMdd}_{To:yyyyMMdd}.csv", "CSV (*.csv)|*.csv");
+        if (path is null) return;
 
         var entries = await _store.GetEntriesAsync(DateOnly.FromDateTime(From), DateOnly.FromDateTime(To));
         var sb = new StringBuilder("Date;Début;Durée (h);Ticket;Projet;Commentaire;Origine;Synchronisation\n");
@@ -137,7 +138,7 @@ public sealed partial class HistoryViewModel : ObservableObject
                     Csv(e.WorkItemLabel), Csv(e.Project), Csv(e.Comment), e.Source, row.Sync)
                 .Append('\n');
         }
-        await File.WriteAllTextAsync(dialog.FileName, sb.ToString(), new UTF8Encoding(true));
+        await File.WriteAllTextAsync(path, sb.ToString(), new UTF8Encoding(true));
     }
 
     private static string Csv(string s) => "\"" + s.Replace("\"", "\"\"") + "\"";

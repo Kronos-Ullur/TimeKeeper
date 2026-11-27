@@ -29,7 +29,7 @@
                 <DataTemplate>
                     <StackPanel Margin="2,3">
                         <TextBlock TextTrimming="CharacterEllipsis">
-                            <Run Text="{Binding ExternalId, Mode=OneWay}" FontWeight="SemiBold" Foreground="{StaticResource Accent}" />
+                            <Run Text="{Binding DisplayId, Mode=OneWay}" FontWeight="SemiBold" Foreground="{StaticResource Accent}" />
                             <Run Text="{Binding Title, Mode=OneWay}" />
                         </TextBlock>
                         <TextBlock FontSize="11" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis">

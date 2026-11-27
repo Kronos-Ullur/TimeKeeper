@@ -1,13 +1,14 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json.Nodes;
+using Kronos.Core.Abstractions;
 
 namespace Kronos.Infrastructure.Graph;
 
-public class GraphException(string message, Exception? inner = null) : Exception(message, inner);
+public class GraphException(string message, Exception? inner = null) : Microsoft365Exception(message, inner);
 
 /// <summary>Pas de session valide : l'utilisateur doit se (re)connecter.</summary>
-public sealed class GraphAuthRequiredException(string message, Exception? inner = null) : GraphException(message, inner);
+public sealed class GraphAuthRequiredException(string message, Exception? inner = null) : Microsoft365AuthRequiredException(message, inner);
 
 /// <summary>Permission refusée (403) : fonction indisponible tant qu'un administrateur ne l'a pas accordée.</summary>
 public sealed class GraphPermissionDeniedException(string message) : GraphException(message);

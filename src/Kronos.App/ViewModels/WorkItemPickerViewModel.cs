@@ -13,7 +13,7 @@ public sealed record ConnectorOption(Guid Id, string Name)
 }
 
 /// <summary>Recherche / sélection / création de ticket, partagée entre la saisie et les réunions.</summary>
-public sealed partial class WorkItemPickerViewModel(WorkItemService workItems, IKronosStore store) : ObservableObject
+public sealed partial class WorkItemPickerViewModel(WorkItemService workItems, IConnectorRepository connectors) : ObservableObject
 {
     private CancellationTokenSource? _searchCts;
 
@@ -32,7 +32,7 @@ public sealed partial class WorkItemPickerViewModel(WorkItemService workItems, I
         var current = SelectedTarget?.Id;
         Targets.Clear();
         Targets.Add(new ConnectorOption(ConnectorConfig.LocalId, "Local (mode autonome)"));
-        foreach (var c in (await store.GetConnectorsAsync()).Where(c => c.Enabled && c.Kind != ConnectorKind.Local))
+        foreach (var c in (await connectors.GetConnectorsAsync()).Where(c => c.Enabled))
             Targets.Add(new ConnectorOption(c.Id, c.Name));
         SelectedTarget = Targets.FirstOrDefault(t => t.Id == current) ?? Targets[0];
         await SearchAsync(false);

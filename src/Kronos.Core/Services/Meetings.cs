@@ -75,7 +75,7 @@ public static class TeamsTitleParser
     }
 }
 
-public sealed class MeetingService(IKronosStore store, TimeEntryService entries, ICalendarReader? calendar)
+public sealed class MeetingService(IMeetingRepository store, TimeEntryService entries, ICalendarReader? calendar)
 {
     public event EventHandler? MeetingsChanged;
 

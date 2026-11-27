@@ -11,7 +11,7 @@ public class JiraConnectorTests
     private readonly ScriptedHandler _handler = new();
     private readonly ConnectorConfig _config = new()
     {
-        Name = "Jira", Kind = ConnectorKind.Jira, BaseUrl = "https://acme.atlassian.net", Project = "ABC",
+        Name = "Jira", Type = "jira", BaseUrl = "https://acme.atlassian.net", Project = "ABC",
         UserName = "dev@acme.io", Secret = "token",
     };
 
@@ -102,7 +102,7 @@ public class AzureDevOpsConnectorTests
     private readonly ScriptedHandler _handler = new();
     private readonly ConnectorConfig _config = new()
     {
-        Name = "ADO", Kind = ConnectorKind.AzureDevOps, BaseUrl = "https://dev.azure.com/acme", Project = "Mon Projet", Secret = "pat",
+        Name = "ADO", Type = "azure-devops", BaseUrl = "https://dev.azure.com/acme", Project = "Mon Projet", Secret = "pat",
     };
 
     private AzureDevOpsConnector Connector => new(new HttpClient(_handler), _config);
@@ -164,8 +164,8 @@ public class AzureDevOpsConnectorTests
     [Fact]
     public async Task Pat_is_sent_as_basic_auth_with_empty_user()
     {
-        _handler.Respond(HttpStatusCode.OK, """{"id":"p"}""");
-        await Connector.TestConnectionAsync(CancellationToken.None);
+        _handler.Respond(HttpStatusCode.OK, """{"id":"p"}""").Respond(HttpStatusCode.OK, """{"workItems":[]}""");
+        Assert.Contains("0 ticket", await Connector.TestConnectionAsync(CancellationToken.None));
         var auth = _handler.Requests[0].Request.Headers.Authorization!;
         Assert.Equal(":pat", System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(auth.Parameter!)));
     }

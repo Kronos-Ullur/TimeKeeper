@@ -30,7 +30,7 @@ public sealed class KantreeConnector(HttpClient http, ConnectorConfig config) : 
     private IEnumerable<string> ProjectIds =>
         Config.Project.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-    public override async Task TestConnectionAsync(CancellationToken ct)
+    protected override async Task CheckAccessAsync(CancellationToken ct)
     {
         await SendAsync(HttpMethod.Get, $"{Root}/me", null, ct);
         foreach (var id in ProjectIds) await GetProjectAsync(id, ct);

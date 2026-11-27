@@ -53,7 +53,7 @@ public class GraphClientTests
     public async Task Maps_http_errors(HttpStatusCode code, Type expected)
     {
         _handler.Respond(code, """{"error":{"code":"x","message":"détail"}}""");
-        var ex = await Assert.ThrowsAnyAsync<GraphException>(() => Client.GetAsync("/me", CancellationToken.None));
+        Exception ex = await Assert.ThrowsAnyAsync<Microsoft365Exception>(() => Client.GetAsync("/me", CancellationToken.None));
         Assert.Equal(expected, ex.GetType());
     }
 
@@ -297,7 +297,7 @@ public sealed class MeetingReconciliationTests : IDisposable
     private readonly FakeClock _clock = new(new DateTime(2026, 11, 25, 12, 0, 0));
     public void Dispose() => _db.Dispose();
 
-    private MeetingService Service => new(_db.Store, new TimeEntryService(_db.Store, _clock), null);
+    private MeetingService Service => new(_db.Store, new TimeEntryService(_db.Store, _db.Store, _clock), null);
 
     [Fact]
     public async Task Completes_live_meeting_with_exact_graph_data()

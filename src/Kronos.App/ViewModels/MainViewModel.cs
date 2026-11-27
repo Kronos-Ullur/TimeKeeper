@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Kronos.App.Services;
 using Kronos.Core.Abstractions;
 using Kronos.Core.Models;
 using Kronos.Core.Services;
@@ -8,13 +9,16 @@ namespace Kronos.App.ViewModels;
 
 public sealed partial class MainViewModel : ObservableObject
 {
-    private readonly IKronosStore _store;
+    private readonly ITimeEntryRepository _store;
+    private readonly IConnectorRepository _connectors;
     private readonly SyncService _sync;
 
-    public MainViewModel(IKronosStore store, SyncService sync, TodayViewModel today, HistoryViewModel history,
-        MeetingsViewModel meetings, ConnectorsViewModel connectors, MicrosoftGraphViewModel microsoft365, SettingsViewModel settings)
+    public MainViewModel(ITimeEntryRepository store, IConnectorRepository connectorStore, SyncService sync, IUiDispatcher ui,
+        TodayViewModel today, HistoryViewModel history, MeetingsViewModel meetings, ConnectorsViewModel connectors,
+        MicrosoftGraphViewModel microsoft365, SettingsViewModel settings)
     {
         _store = store;
+        _connectors = connectorStore;
         _sync = sync;
         Today = today;
         History = history;
@@ -22,7 +26,7 @@ public sealed partial class MainViewModel : ObservableObject
         Connectors = connectors;
         Microsoft365 = microsoft365;
         Settings = settings;
-        sync.StatusChanged += (_, _) => TodayViewModel.OnUi(() => _ = RefreshStatusAsync());
+        sync.StatusChanged += (_, _) => ui.Post(() => _ = RefreshStatusAsync());
         connectors.ConnectorsChanged += async (_, _) =>
         {
             await Today.Picker.LoadAsync();
@@ -58,7 +62,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         var pending = (await _store.GetEntriesBySyncStatusAsync(SyncStatus.Pending)).Count;
         var failed = (await _store.GetEntriesBySyncStatusAsync(SyncStatus.Failed)).Count;
-        var connectors = (await _store.GetConnectorsAsync()).Count(c => c.Enabled);
+        var connectors = (await _connectors.GetConnectorsAsync()).Count(c => c.Enabled);
         IsOffline = _sync.IsOffline;
 
         var parts = new List<string>

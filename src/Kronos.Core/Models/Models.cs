@@ -1,15 +1,5 @@
 namespace Kronos.Core.Models;
 
-/// <summary>Type d'outil de gestion de projet. <see cref="Local"/> = mode autonome, sans outil externe.</summary>
-public enum ConnectorKind
-{
-    Local = 0,
-    Jira = 1,
-    AzureDevOps = 2,
-    Kantree = 3,
-    ZohoProjects = 4,
-}
-
 public enum EntrySource
 {
     Manual = 0,
@@ -60,7 +50,9 @@ public sealed class ConnectorConfig
 
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = "";
-    public ConnectorKind Kind { get; set; }
+
+    /// <summary>Type d'outil (identifiant du descripteur, ex. « jira »). Le cœur ne connaît aucun outil en particulier.</summary>
+    public string Type { get; set; } = "";
 
     /// <summary>Jira : https://societe.atlassian.net — Azure DevOps : https://dev.azure.com/organisation</summary>
     public string BaseUrl { get; set; } = "";
@@ -84,6 +76,42 @@ public sealed class ConnectorConfig
 
     public string Option(string key, string fallback = "") =>
         Options.TryGetValue(key, out var v) && !string.IsNullOrWhiteSpace(v) ? v.Trim() : fallback;
+
+    // Clés des propriétés standard, utilisables dans les champs des descripteurs.
+    public const string BaseUrlKey = nameof(BaseUrl);
+    public const string ProjectKey = nameof(Project);
+    public const string UserNameKey = nameof(UserName);
+    public const string SecretKey = nameof(Secret);
+    public const string WorkItemTypeKey = nameof(DefaultWorkItemType);
+
+    /// <summary>Lit une propriété standard ou, à défaut, une option.</summary>
+    public string GetValue(string key) => key switch
+    {
+        BaseUrlKey => BaseUrl,
+        ProjectKey => Project,
+        UserNameKey => UserName,
+        SecretKey => Secret,
+        WorkItemTypeKey => DefaultWorkItemType,
+        _ => Options.TryGetValue(key, out var v) ? v : "",
+    };
+
+    /// <summary>Écrit une propriété standard ou une option (une option vide est supprimée).</summary>
+    public void SetValue(string key, string? value)
+    {
+        value = value?.Trim() ?? "";
+        switch (key)
+        {
+            case BaseUrlKey: BaseUrl = value.TrimEnd('/'); break;
+            case ProjectKey: Project = value; break;
+            case UserNameKey: UserName = value; break;
+            case SecretKey: Secret = value; break;
+            case WorkItemTypeKey: DefaultWorkItemType = value; break;
+            default:
+                if (value.Length == 0) Options.Remove(key);
+                else Options[key] = value;
+                break;
+        }
+    }
 
     public override string ToString() => Name;
 }
@@ -213,8 +241,6 @@ public sealed class KronosSettings
         new() { Kind = AlertKind.WeekBelowThreshold, ThresholdHours = 35, NotifyAt = new(16, 0), Enabled = false },
     ];
 
-    public RunningTimer? RunningTimer { get; set; }
-
     public GraphSettings Graph { get; set; } = new();
 
     public bool IsWorkingDay(DateOnly date) => WorkingDays.Contains(date.DayOfWeek);
@@ -243,9 +269,6 @@ public sealed class GraphSettings
 
     /// <summary>Chat.Read : historique des appels (durée exacte, participants), même si Kronos était fermé.</summary>
     public bool UseCallHistory { get; set; } = true;
-
-    /// <summary>Dernière synchronisation de l'historique d'appels.</summary>
-    public DateTime? LastCallSync { get; set; }
 
     public bool IsConfigured => Enabled && !string.IsNullOrWhiteSpace(ClientId);
 

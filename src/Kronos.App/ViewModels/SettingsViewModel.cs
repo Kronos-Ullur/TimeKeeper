@@ -2,7 +2,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using Kronos.App.Shell;
+using Kronos.App.Services;
 using Kronos.Core.Abstractions;
 using Kronos.Core.Models;
 
@@ -33,7 +33,7 @@ public sealed partial class AlertRuleRow(AlertRule rule) : ObservableObject
     [ObservableProperty] private string _notifyAt = rule.NotifyAt.ToString("HH:mm");
 }
 
-public sealed partial class SettingsViewModel(IKronosStore store) : ObservableObject
+public sealed partial class SettingsViewModel(ISettingsStore store, IStartupRegistration startup, AppPaths paths) : ObservableObject
 {
     public ObservableCollection<DayOption> Days { get; } = [];
     public ObservableCollection<AlertRuleRow> Alerts { get; } = [];
@@ -49,7 +49,7 @@ public sealed partial class SettingsViewModel(IKronosStore store) : ObservableOb
     [ObservableProperty] private bool _startWithWindows;
     [ObservableProperty] private string _message = "";
 
-    public string DataFolder => App.DataFolder;
+    public string DataFolder => paths.DataFolder;
 
     public async Task LoadAsync()
     {
@@ -62,7 +62,7 @@ public sealed partial class SettingsViewModel(IKronosStore store) : ObservableOb
         PauseTimerDuringCalls = s.PauseTimerDuringCalls;
         MinMeetingMinutes = s.MinMeetingMinutes.ToString(CultureInfo.CurrentCulture);
         IdleWarningMinutes = s.IdleWarningMinutes.ToString(CultureInfo.CurrentCulture);
-        StartWithWindows = StartupRegistration.IsEnabled();
+        StartWithWindows = startup.IsEnabled();
 
         Days.Clear();
         foreach (var d in new[] { DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday,
@@ -106,8 +106,7 @@ public sealed partial class SettingsViewModel(IKronosStore store) : ObservableOb
             rules.Add(new AlertRule { Id = row.Rule.Id, Kind = row.Rule.Kind, Enabled = row.Enabled, ThresholdHours = threshold, NotifyAt = at });
         }
 
-        // Relire pour ne pas écraser le chronomètre en cours.
-        var s = await store.GetSettingsAsync();
+        var s = await store.GetSettingsAsync(); // conserve la section Microsoft 365, gérée par son propre écran
         s.WorkDayStart = start;
         s.WorkDayEnd = end;
         s.WorkingDays = Days.Where(d => d.IsChecked).Select(d => d.Day).ToList();
@@ -120,7 +119,7 @@ public sealed partial class SettingsViewModel(IKronosStore store) : ObservableOb
         s.StartWithWindows = StartWithWindows;
         s.AlertRules = rules;
         await store.SaveSettingsAsync(s);
-        StartupRegistration.Set(StartWithWindows);
+        startup.Set(StartWithWindows);
         Message = "Paramètres enregistrés ✓";
     }
 }

@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Kronos.App.Services;
 using Kronos.Core.Abstractions;
 using Kronos.Core.Models;
 using Kronos.Core.Services;
@@ -25,17 +26,17 @@ public sealed class MeetingRow(DetectedMeeting meeting)
 
 public sealed partial class MeetingsViewModel : ObservableObject
 {
-    private readonly IKronosStore _store;
+    private readonly IMeetingRepository _store;
     private readonly MeetingService _meetings;
     private readonly IClock _clock;
 
-    public MeetingsViewModel(IKronosStore store, MeetingService meetings, WorkItemPickerViewModel picker, IClock clock)
+    public MeetingsViewModel(IMeetingRepository store, MeetingService meetings, WorkItemPickerViewModel picker, IClock clock, IUiDispatcher ui)
     {
         _store = store;
         _meetings = meetings;
         _clock = clock;
         Picker = picker;
-        meetings.MeetingsChanged += (_, _) => TodayViewModel.OnUi(() => _ = LoadAsync());
+        meetings.MeetingsChanged += (_, _) => ui.Post(() => _ = LoadAsync());
     }
 
     public WorkItemPickerViewModel Picker { get; }

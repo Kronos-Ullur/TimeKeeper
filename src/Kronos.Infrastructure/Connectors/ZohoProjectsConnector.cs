@@ -15,8 +15,27 @@ namespace Kronos.Infrastructure.Connectors;
 /// Utilisateur = Client ID, Jeton = Client Secret ; options RefreshToken, DefaultProjectId, BillStatus.
 /// Le temps est enregistré comme « time log » de la tâche.
 /// </summary>
-public sealed partial class ZohoProjectsConnector(HttpClient http, ConnectorConfig config) : ConnectorBase(http, config)
+/// <summary>Jetons d'accès Zoho en mémoire (durée de vie 1 h), partagés par les instances d'un même connecteur.</summary>
+public sealed class ZohoTokenCache
 {
+    private readonly ConcurrentDictionary<Guid, (string Token, DateTime Expires)> _tokens = new();
+
+    public bool TryGet(Guid connectorId, out string token)
+    {
+        token = "";
+        if (!_tokens.TryGetValue(connectorId, out var entry) || entry.Expires <= DateTime.UtcNow) return false;
+        token = entry.Token;
+        return true;
+    }
+
+    public void Set(Guid connectorId, string token, DateTime expiresUtc) => _tokens[connectorId] = (token, expiresUtc);
+    public void Invalidate(Guid connectorId) => _tokens.TryRemove(connectorId, out _);
+}
+
+public sealed partial class ZohoProjectsConnector(HttpClient http, ConnectorConfig config, ZohoTokenCache? tokens = null)
+    : ConnectorBase(http, config)
+{
+    private readonly ZohoTokenCache _tokens = tokens ?? new ZohoTokenCache();
     public const string RefreshTokenOption = "RefreshToken";
     public const string DefaultProjectOption = "DefaultProjectId";
     public const string BillStatusOption = "BillStatus";
@@ -24,8 +43,6 @@ public sealed partial class ZohoProjectsConnector(HttpClient http, ConnectorConf
 
     public const string Scopes =
         "ZohoProjects.portals.READ,ZohoProjects.projects.READ,ZohoProjects.tasks.READ,ZohoProjects.tasks.CREATE,ZohoProjects.timesheets.CREATE";
-
-    private static readonly ConcurrentDictionary<Guid, (string Token, DateTime Expires)> Tokens = new();
 
     [GeneratedRegex(@"/projects/(?<p>\d+)/tasks/(?<t>\d+)")]
     private static partial Regex TaskLink();
@@ -49,12 +66,13 @@ public sealed partial class ZohoProjectsConnector(HttpClient http, ConnectorConf
 
     protected override async Task<AuthenticationHeaderValue> GetAuthorizationAsync(CancellationToken ct)
     {
-        if (!Tokens.TryGetValue(Config.Id, out var cached) || cached.Expires <= DateTime.UtcNow)
+        if (!_tokens.TryGet(Config.Id, out var token))
         {
-            cached = await RefreshAsync(ct);
-            Tokens[Config.Id] = cached;
+            DateTime expires;
+            (token, expires) = await RefreshAsync(ct);
+            _tokens.Set(Config.Id, token, expires);
         }
-        return new AuthenticationHeaderValue("Zoho-oauthtoken", cached.Token);
+        return new AuthenticationHeaderValue("Zoho-oauthtoken", token);
     }
 
     private async Task<(string, DateTime)> RefreshAsync(CancellationToken ct)
@@ -130,12 +148,23 @@ public sealed partial class ZohoProjectsConnector(HttpClient http, ConnectorConf
         }
         catch (ConnectorException ex) when (IsStatus(ex, HttpStatusCode.Unauthorized))
         {
-            Tokens.TryRemove(Config.Id, out _);
+            _tokens.Invalidate(Config.Id);
             return await SendAsync(method, ApiRoot + path, Body(), ct);
         }
     }
 
-    public override async Task TestConnectionAsync(CancellationToken ct) => await ListPortalsAsync(ct);
+    protected override async Task CheckAccessAsync(CancellationToken ct) => await ListPortalsAsync(ct);
+
+    /// <summary>Sans portail renseigné, liste les portails accessibles pour aider à configurer le connecteur.</summary>
+    public override async Task<string> TestConnectionAsync(CancellationToken ct)
+    {
+        if (!string.IsNullOrWhiteSpace(Config.Project)) return await base.TestConnectionAsync(ct);
+        var portals = await ListPortalsAsync(ct);
+        return portals.Count == 0
+            ? "Connexion réussie ✓ — aucun portail accessible avec ce compte."
+            : "Connexion réussie ✓ — portails : " + string.Join(", ", portals.Select(p => $"{p.Name} (ID {p.Id})")) +
+              ". Recopiez l'ID dans le champ du portail.";
+    }
 
     public async Task<IReadOnlyList<(string Id, string Name)>> ListPortalsAsync(CancellationToken ct)
     {
@@ -236,6 +265,4 @@ public sealed partial class ZohoProjectsConnector(HttpClient http, ConnectorConf
         if (string.IsNullOrWhiteSpace(Config.Project)) throw new ConnectorException("Renseignez l'ID du portail Zoho Projects.");
     }
 
-    /// <summary>Pour les tests : oublie les jetons d'accès en cache.</summary>
-    internal static void ResetTokenCache() => Tokens.Clear();
 }

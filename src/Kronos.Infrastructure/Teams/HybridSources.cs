@@ -7,9 +7,11 @@ namespace Kronos.Infrastructure.Teams;
 /// Détection d'appel : présence Microsoft Graph en priorité ; en cas d'absence de configuration,
 /// de session ou de permission, bascule sur le mode dégradé (usage du micro par Teams).
 /// </summary>
-public sealed class HybridMeetingDetector(GraphPresenceSource presence, IGraphState graph, ILocalCallDetector local) : IMeetingDetector
+public sealed class HybridMeetingDetector(GraphPresenceSource presence, IGraphState graph, ILocalCallDetector local)
+    : IMeetingDetector, IDetectionModeProvider
 {
     public bool UsingGraph { get; private set; }
+    public bool UsingPrimarySource => UsingGraph;
 
     /// <summary>Raison du mode dégradé (null si Graph est utilisé).</summary>
     public string? DegradedReason { get; private set; }
@@ -35,7 +37,7 @@ public sealed class HybridMeetingDetector(GraphPresenceSource presence, IGraphSt
                 DegradedReason = null;
                 return new CallSnapshot(p.InCall, null, p.InCall ? SafeTitle() : null);
             }
-            catch (GraphException ex)
+            catch (Microsoft365Exception ex)
             {
                 reason = ex.Message;
             }

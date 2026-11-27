@@ -26,7 +26,7 @@ public sealed partial class JiraConnector(HttpClient http, ConnectorConfig confi
         }
     }
 
-    public override async Task TestConnectionAsync(CancellationToken ct) =>
+    protected override async Task CheckAccessAsync(CancellationToken ct) =>
         await SendAsync(HttpMethod.Get, $"{BaseUrl}/rest/api/3/myself", null, ct);
 
     public override Task<IReadOnlyList<RemoteWorkItem>> FetchAssignedAsync(CancellationToken ct) =>

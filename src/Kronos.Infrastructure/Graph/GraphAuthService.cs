@@ -1,3 +1,4 @@
+using Kronos.Core.Abstractions;
 using Kronos.Core.Models;
 using Microsoft.Identity.Client;
 using Microsoft.Identity.Client.Extensions.Msal;
@@ -20,14 +21,24 @@ public interface IGraphState
 /// Authentification Microsoft 365 en permissions déléguées (MSAL, application publique, navigateur système).
 /// Le cache de jetons est chiffré par DPAPI dans le dossier de données de Kronos.
 /// </summary>
-public sealed class GraphAuthService(string cacheDirectory) : IGraphTokenProvider, IGraphState
+public sealed class GraphAuthService : IMicrosoft365Session, IGraphTokenProvider, IGraphState
 {
+    private readonly string _cacheDirectory;
+    private readonly GraphDiagnostics _diagnostics;
+
+    public GraphAuthService(string cacheDirectory, HttpClient http)
+    {
+        _cacheDirectory = cacheDirectory;
+        _diagnostics = new GraphDiagnostics(new GraphClient(http, this), this);
+    }
+
     private IPublicClientApplication? _app;
     private string _appKey = "";
     private IAccount? _account;
 
     public GraphSettings Settings { get; private set; } = new();
     public bool IsSignedIn => _account is not null;
+    public bool IsConfigured => Settings.IsConfigured;
     public string? AccountName => _account?.Username;
 
     public event EventHandler? StateChanged;
@@ -52,7 +63,7 @@ public sealed class GraphAuthService(string cacheDirectory) : IGraphTokenProvide
                 .WithRedirectUri("http://localhost")
                 .WithClientName("Kronos")
                 .Build();
-            var storage = new StorageCreationPropertiesBuilder("msal.cache", cacheDirectory).Build();
+            var storage = new StorageCreationPropertiesBuilder("msal.cache", _cacheDirectory).Build();
             (await MsalCacheHelper.CreateAsync(storage)).RegisterCache(_app.UserTokenCache);
             _appKey = key;
         }
@@ -88,6 +99,8 @@ public sealed class GraphAuthService(string cacheDirectory) : IGraphTokenProvide
         _account = null;
         StateChanged?.Invoke(this, EventArgs.Empty);
     }
+
+    public Task<IReadOnlyList<FeatureCheck>> CheckFeaturesAsync(CancellationToken ct) => _diagnostics.RunAsync(ct);
 
     public async Task<string> GetTokenAsync(CancellationToken ct)
     {

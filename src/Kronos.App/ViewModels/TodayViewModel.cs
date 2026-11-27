@@ -1,7 +1,7 @@
 using System.Collections.ObjectModel;
-using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Kronos.App.Services;
 using Kronos.Core.Abstractions;
 using Kronos.Core.Models;
 using Kronos.Core.Services;
@@ -46,23 +46,26 @@ public sealed class EntryRow(TimeEntry entry)
 
 public sealed partial class TodayViewModel : ObservableObject
 {
-    private readonly IKronosStore _store;
+    private readonly ITimeEntryRepository _store;
     private readonly TimeEntryService _entries;
     private readonly TimerService _timer;
     private readonly IClock _clock;
+    private readonly IDialogService _dialogs;
     private (DateTime Locked, DateTime Unlocked)? _idle;
 
-    public TodayViewModel(IKronosStore store, TimeEntryService entries, TimerService timer, WorkItemPickerViewModel picker, IClock clock)
+    public TodayViewModel(ITimeEntryRepository store, TimeEntryService entries, TimerService timer, WorkItemPickerViewModel picker,
+        IClock clock, IUiDispatcher ui, IDialogService dialogs)
     {
         _store = store;
         _entries = entries;
         _timer = timer;
         _clock = clock;
+        _dialogs = dialogs;
         Picker = picker;
         _day = clock.Now.Date;
         _manualDate = clock.Now.Date;
-        timer.StateChanged += (_, _) => OnUi(UpdateTimerState);
-        entries.EntriesChanged += (_, _) => OnUi(() => _ = LoadAsync());
+        timer.StateChanged += (_, _) => ui.Post(UpdateTimerState);
+        entries.EntriesChanged += (_, _) => ui.Post(() => _ = LoadAsync());
     }
 
     public WorkItemPickerViewModel Picker { get; }
@@ -166,8 +169,7 @@ public sealed partial class TodayViewModel : ObservableObject
         var warning = row.Entry.SyncStatus == SyncStatus.Synced
             ? "\n\nCette saisie a déjà été envoyée : elle ne sera supprimée que dans Kronos."
             : "";
-        if (MessageBox.Show($"Supprimer {row.Duration} sur « {row.Label} » ?{warning}", "Kronos",
-                MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        if (!_dialogs.Confirm($"Supprimer {row.Duration} sur « {row.Label} » ?{warning}")) return;
         await _entries.DeleteAsync(row.Entry.Id);
     }
 
@@ -200,12 +202,5 @@ public sealed partial class TodayViewModel : ObservableObject
     {
         _idle = null;
         HasIdle = false;
-    }
-
-    internal static void OnUi(Action action)
-    {
-        var d = Application.Current?.Dispatcher;
-        if (d is null || d.CheckAccess()) action();
-        else d.InvokeAsync(action);
     }
 }

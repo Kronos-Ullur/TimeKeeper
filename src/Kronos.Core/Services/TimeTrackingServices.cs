@@ -3,7 +3,7 @@ using Kronos.Core.Models;
 
 namespace Kronos.Core.Services;
 
-public sealed class TimeEntryService(IKronosStore store, IClock clock)
+public sealed class TimeEntryService(ITimeEntryRepository store, IWorkItemRepository workItems, IClock clock)
 {
     public event EventHandler? EntriesChanged;
 
@@ -18,7 +18,7 @@ public sealed class TimeEntryService(IKronosStore store, IClock clock)
             entry.Project = workItem.Project;
             entry.ConnectorId = workItem.ConnectorId;
             workItem.LastUsed = clock.Now;
-            await store.SaveWorkItemsAsync([workItem]);
+            await workItems.SaveWorkItemsAsync([workItem]);
         }
 
         entry.SyncStatus = RequiresSync(entry) ? SyncStatus.Pending : SyncStatus.LocalOnly;
@@ -70,7 +70,7 @@ public sealed class TimeEntryService(IKronosStore store, IClock clock)
 }
 
 /// <summary>Chronomètre persistant : survit à un redémarrage de l'application.</summary>
-public sealed class TimerService(IKronosStore store, TimeEntryService entries, IClock clock)
+public sealed class TimerService(IRuntimeStateStore state, IWorkItemRepository workItems, TimeEntryService entries, IClock clock)
 {
     public static readonly TimeSpan MinimumDuration = TimeSpan.FromMinutes(1);
 
@@ -82,7 +82,7 @@ public sealed class TimerService(IKronosStore store, TimeEntryService entries, I
 
     public async Task LoadAsync()
     {
-        Current = (await store.GetSettingsAsync()).RunningTimer;
+        Current = await state.GetRunningTimerAsync();
         StateChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -114,7 +114,7 @@ public sealed class TimerService(IKronosStore store, TimeEntryService entries, I
         var duration = TimeSpan.FromMinutes(Math.Round((end - timer.StartedAt).TotalMinutes));
         if (duration < MinimumDuration) return null;
 
-        var workItem = timer.WorkItemKey is null ? null : await store.GetWorkItemAsync(timer.WorkItemKey);
+        var workItem = timer.WorkItemKey is null ? null : await workItems.GetWorkItemAsync(timer.WorkItemKey);
         var entry = new TimeEntry
         {
             Date = DateOnly.FromDateTime(timer.StartedAt),
@@ -129,14 +129,12 @@ public sealed class TimerService(IKronosStore store, TimeEntryService entries, I
 
     private async Task PersistAsync()
     {
-        var settings = await store.GetSettingsAsync();
-        settings.RunningTimer = Current;
-        await store.SaveSettingsAsync(settings);
+        await state.SetRunningTimerAsync(Current);
         StateChanged?.Invoke(this, EventArgs.Empty);
     }
 }
 
-public sealed class WorkItemService(IKronosStore store, IConnectorFactory factory, IClock clock)
+public sealed class WorkItemService(IWorkItemRepository store, IConnectorRepository connectors, IConnectorFactory factory, IClock clock)
 {
     /// <summary>Recherche dans le cache local, puis (si en ligne) dans les outils configurés.</summary>
     public async Task<IReadOnlyList<WorkItem>> SearchAsync(string? text, bool includeRemote, CancellationToken ct)
@@ -144,7 +142,7 @@ public sealed class WorkItemService(IKronosStore store, IConnectorFactory factor
         var local = (await store.SearchWorkItemsAsync(text)).ToList();
         if (!includeRemote || string.IsNullOrWhiteSpace(text) || text.Trim().Length < 2) return local;
 
-        foreach (var config in (await store.GetConnectorsAsync()).Where(c => c.Enabled && c.Kind != ConnectorKind.Local))
+        foreach (var config in (await connectors.GetConnectorsAsync()).Where(c => c.Enabled))
         {
             try
             {
@@ -180,7 +178,7 @@ public sealed class WorkItemService(IKronosStore store, IConnectorFactory factor
         }
         else
         {
-            var config = (await store.GetConnectorsAsync()).FirstOrDefault(c => c.Id == connectorId)
+            var config = (await connectors.GetConnectorsAsync()).FirstOrDefault(c => c.Id == connectorId)
                 ?? throw new InvalidOperationException("Connecteur introuvable.");
             var remote = await factory.Create(config).CreateWorkItemAsync(title.Trim(), description, ct);
             item = ToWorkItem(config.Id, remote);
@@ -206,7 +204,8 @@ public sealed class WorkItemService(IKronosStore store, IConnectorFactory factor
 public sealed record SyncResult(int Synced, int Failed, int StillPending, bool Offline);
 
 /// <summary>Envoie les saisies en attente vers les outils source ; tolère l'absence de réseau.</summary>
-public sealed class SyncService(IKronosStore store, IConnectorFactory factory, IClock clock)
+public sealed class SyncService(
+    ITimeEntryRepository store, IWorkItemRepository workItems, IConnectorRepository connectorStore, IConnectorFactory factory, IClock clock)
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
 
@@ -220,7 +219,7 @@ public sealed class SyncService(IKronosStore store, IConnectorFactory factory, I
         try
         {
             var pending = await store.GetEntriesBySyncStatusAsync(SyncStatus.Pending);
-            var connectors = (await store.GetConnectorsAsync()).ToDictionary(c => c.Id);
+            var connectors = (await connectorStore.GetConnectorsAsync()).ToDictionary(c => c.Id);
             int synced = 0, failed = 0;
             bool offline = false;
 
@@ -270,12 +269,12 @@ public sealed class SyncService(IKronosStore store, IConnectorFactory factory, I
     public async Task<int> RefreshWorkItemsAsync(CancellationToken ct)
     {
         int count = 0;
-        foreach (var config in (await store.GetConnectorsAsync()).Where(c => c.Enabled && c.Kind != ConnectorKind.Local))
+        foreach (var config in (await connectorStore.GetConnectorsAsync()).Where(c => c.Enabled))
         {
             try
             {
                 var items = await factory.Create(config).FetchAssignedAsync(ct);
-                await store.SaveWorkItemsAsync(items.Select(i => WorkItemService.ToWorkItem(config.Id, i)));
+                await workItems.SaveWorkItemsAsync(items.Select(i => WorkItemService.ToWorkItem(config.Id, i)));
                 count += items.Count;
             }
             catch (ConnectorUnavailableException)

@@ -24,7 +24,7 @@ public sealed class AzureDevOpsConnector(HttpClient http, ConnectorConfig config
 
     private string ProjectSegment => Uri.EscapeDataString(Config.Project.Trim());
 
-    public override async Task TestConnectionAsync(CancellationToken ct) =>
+    protected override async Task CheckAccessAsync(CancellationToken ct) =>
         await SendAsync(HttpMethod.Get, $"{BaseUrl}/_apis/projects/{ProjectSegment}?{Api}", null, ct);
 
     public override Task<IReadOnlyList<RemoteWorkItem>> FetchAssignedAsync(CancellationToken ct) =>

@@ -14,7 +14,15 @@ public abstract class ConnectorBase(HttpClient http, ConnectorConfig config) : I
     protected ConnectorConfig Config { get; } = config;
     protected string BaseUrl => Config.BaseUrl.Trim().TrimEnd('/');
 
-    public abstract Task TestConnectionAsync(CancellationToken ct);
+    /// <summary>Vérifie l'accès (authentification, projet) sans rien modifier.</summary>
+    protected abstract Task CheckAccessAsync(CancellationToken ct);
+
+    public virtual async Task<string> TestConnectionAsync(CancellationToken ct)
+    {
+        await CheckAccessAsync(ct);
+        var items = await FetchAssignedAsync(ct);
+        return $"Connexion réussie ✓ — {items.Count} ticket(s) ouvert(s) disponibles.";
+    }
     public abstract Task<IReadOnlyList<RemoteWorkItem>> FetchAssignedAsync(CancellationToken ct);
     public abstract Task<IReadOnlyList<RemoteWorkItem>> SearchAsync(string text, CancellationToken ct);
     public abstract Task<string> LogTimeAsync(string externalId, TimeEntry entry, CancellationToken ct);
@@ -81,18 +89,4 @@ public abstract class ConnectorBase(HttpClient http, ConnectorConfig config) : I
 
     protected static bool IsStatus(ConnectorException ex, HttpStatusCode code) =>
         ex.InnerException is HttpRequestException { StatusCode: var s } && s == code;
-}
-
-public sealed class ConnectorFactory(HttpClient http) : IConnectorFactory
-{
-    public IProjectConnector Create(ConnectorConfig config) => config.Kind switch
-    {
-        ConnectorKind.Jira => new JiraConnector(http, config),
-        ConnectorKind.AzureDevOps => new AzureDevOpsConnector(http, config),
-        ConnectorKind.Kantree => new KantreeConnector(http, config),
-        ConnectorKind.ZohoProjects => new ZohoProjectsConnector(http, config),
-        _ => throw new NotSupportedException($"Pas de connecteur distant pour {config.Kind}."),
-    };
-
-    public static HttpClient CreateDefaultHttpClient() => new() { Timeout = TimeSpan.FromSeconds(20) };
 }
