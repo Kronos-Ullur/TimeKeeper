@@ -1,0 +1,126 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Kronos.App.Shell;
+using Kronos.Core.Abstractions;
+using Kronos.Core.Models;
+
+namespace Kronos.App.ViewModels;
+
+public sealed partial class DayOption(DayOfWeek day, bool isChecked) : ObservableObject
+{
+    public DayOfWeek Day { get; } = day;
+    public string Label { get; } = CultureInfo.CurrentCulture.DateTimeFormat.GetAbbreviatedDayName(day);
+    [ObservableProperty] private bool _isChecked = isChecked;
+}
+
+public sealed partial class AlertRuleRow(AlertRule rule) : ObservableObject
+{
+    public AlertRule Rule { get; } = rule;
+    public bool HasThreshold => Rule.Kind != AlertKind.NoTimeYesterday;
+
+    public string Label => Rule.Kind switch
+    {
+        AlertKind.NoTimeYesterday => "Aucun temps saisi la veille (jour ouvré)",
+        AlertKind.DayBelowThreshold => "Journée incomplète : moins de X h aujourd'hui",
+        AlertKind.WeekBelowThreshold => "Semaine en retard sur un objectif de X h (au prorata)",
+        _ => Rule.Kind.ToString(),
+    };
+
+    [ObservableProperty] private bool _enabled = rule.Enabled;
+    [ObservableProperty] private string _threshold = rule.ThresholdHours.ToString("0.#", CultureInfo.CurrentCulture);
+    [ObservableProperty] private string _notifyAt = rule.NotifyAt.ToString("HH:mm");
+}
+
+public sealed partial class SettingsViewModel(IKronosStore store) : ObservableObject
+{
+    public ObservableCollection<DayOption> Days { get; } = [];
+    public ObservableCollection<AlertRuleRow> Alerts { get; } = [];
+
+    [ObservableProperty] private string _workDayStart = "";
+    [ObservableProperty] private string _workDayEnd = "";
+    [ObservableProperty] private bool _remindersEnabled;
+    [ObservableProperty] private string _reminderInterval = "";
+    [ObservableProperty] private bool _teamsDetectionEnabled;
+    [ObservableProperty] private bool _pauseTimerDuringCalls;
+    [ObservableProperty] private string _minMeetingMinutes = "";
+    [ObservableProperty] private string _idleWarningMinutes = "";
+    [ObservableProperty] private bool _startWithWindows;
+    [ObservableProperty] private string _message = "";
+
+    public string DataFolder => App.DataFolder;
+
+    public async Task LoadAsync()
+    {
+        var s = await store.GetSettingsAsync();
+        WorkDayStart = s.WorkDayStart.ToString("HH:mm");
+        WorkDayEnd = s.WorkDayEnd.ToString("HH:mm");
+        RemindersEnabled = s.RemindersEnabled;
+        ReminderInterval = s.ReminderIntervalMinutes.ToString(CultureInfo.CurrentCulture);
+        TeamsDetectionEnabled = s.TeamsDetectionEnabled;
+        PauseTimerDuringCalls = s.PauseTimerDuringCalls;
+        MinMeetingMinutes = s.MinMeetingMinutes.ToString(CultureInfo.CurrentCulture);
+        IdleWarningMinutes = s.IdleWarningMinutes.ToString(CultureInfo.CurrentCulture);
+        StartWithWindows = StartupRegistration.IsEnabled();
+
+        Days.Clear();
+        foreach (var d in new[] { DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday,
+                     DayOfWeek.Friday, DayOfWeek.Saturday, DayOfWeek.Sunday })
+            Days.Add(new DayOption(d, s.WorkingDays.Contains(d)));
+
+        Alerts.Clear();
+        foreach (var r in s.AlertRules) Alerts.Add(new AlertRuleRow(r));
+    }
+
+    [RelayCommand]
+    private async Task SaveAsync()
+    {
+        if (!TimeOnly.TryParse(WorkDayStart, CultureInfo.CurrentCulture, out var start) ||
+            !TimeOnly.TryParse(WorkDayEnd, CultureInfo.CurrentCulture, out var end) || end <= start)
+        {
+            Message = "Horaires invalides (format HH:mm, fin après début).";
+            return;
+        }
+        if (!int.TryParse(ReminderInterval, out var interval) || interval < 5)
+        {
+            Message = "Intervalle de rappel : 5 minutes minimum.";
+            return;
+        }
+        if (!int.TryParse(MinMeetingMinutes, out var minMeeting) || minMeeting < 1 ||
+            !int.TryParse(IdleWarningMinutes, out var idle) || idle < 1)
+        {
+            Message = "Les durées doivent être des nombres entiers de minutes.";
+            return;
+        }
+
+        var rules = new List<AlertRule>();
+        foreach (var row in Alerts)
+        {
+            if (!TimeOnly.TryParse(row.NotifyAt, CultureInfo.CurrentCulture, out var at) ||
+                !double.TryParse(row.Threshold.Replace('.', ','), NumberStyles.Float, CultureInfo.GetCultureInfo("fr-FR"), out var threshold))
+            {
+                Message = $"Alerte « {row.Label} » : heure ou seuil invalide.";
+                return;
+            }
+            rules.Add(new AlertRule { Id = row.Rule.Id, Kind = row.Rule.Kind, Enabled = row.Enabled, ThresholdHours = threshold, NotifyAt = at });
+        }
+
+        // Relire pour ne pas écraser le chronomètre en cours.
+        var s = await store.GetSettingsAsync();
+        s.WorkDayStart = start;
+        s.WorkDayEnd = end;
+        s.WorkingDays = Days.Where(d => d.IsChecked).Select(d => d.Day).ToList();
+        s.RemindersEnabled = RemindersEnabled;
+        s.ReminderIntervalMinutes = interval;
+        s.TeamsDetectionEnabled = TeamsDetectionEnabled;
+        s.PauseTimerDuringCalls = PauseTimerDuringCalls;
+        s.MinMeetingMinutes = minMeeting;
+        s.IdleWarningMinutes = idle;
+        s.StartWithWindows = StartWithWindows;
+        s.AlertRules = rules;
+        await store.SaveSettingsAsync(s);
+        StartupRegistration.Set(StartWithWindows);
+        Message = "Paramètres enregistrés ✓";
+    }
+}

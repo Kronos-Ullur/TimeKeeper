@@ -1,0 +1,60 @@
+<UserControl x:Class="Kronos.App.Views.MeetingsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="clr-namespace:Kronos.App.Views">
+    <Grid Margin="4,12,4,4">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="16" />
+            <ColumnDefinition Width="360" />
+        </Grid.ColumnDefinitions>
+
+        <DockPanel>
+            <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                <TextBlock Text="Appels et réunions Teams détectés" Style="{StaticResource Title}" Margin="0,0,0,4" />
+                <TextBlock Text="{Binding DetectionStatus}" Foreground="{StaticResource Accent}" />
+                <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,0"
+                           Text="Détection locale sans Microsoft Graph : usage du micro par Teams (durée), titre de la fenêtre et calendrier Outlook (sujet, participants). Rien ne quitte le poste." />
+                <CheckBox Content="Afficher aussi les réunions déjà imputées / ignorées" IsChecked="{Binding ShowAll}" Margin="0,8,0,0" />
+            </StackPanel>
+            <TextBlock DockPanel.Dock="Bottom" Text="{Binding Message}" Foreground="{StaticResource Accent}" Margin="0,8,0,0" TextWrapping="Wrap" />
+
+            <ListBox ItemsSource="{Binding Items}" SelectedItem="{Binding Selected}" BorderBrush="{StaticResource Border}"
+                     HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <Border Padding="8" BorderBrush="{StaticResource Border}" BorderThickness="0,0,0,1">
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
+                                            Visibility="{Binding IsNew, Converter={StaticResource BoolToVis}}">
+                                    <Button Content="Imputer au ticket choisi" Style="{StaticResource Primary}"
+                                            Command="{Binding DataContext.AssignCommand, RelativeSource={RelativeSource AncestorType=ListBox}}" CommandParameter="{Binding}" />
+                                    <Button Content="Créer un ticket"
+                                            ToolTip="Crée un ticket portant le titre de la réunion (dans l'outil choisi à droite) et y impute le temps"
+                                            Command="{Binding DataContext.CreateTicketAndAssignCommand, RelativeSource={RelativeSource AncestorType=ListBox}}" CommandParameter="{Binding}" />
+                                    <Button Content="Sans ticket"
+                                            Command="{Binding DataContext.AssignWithoutTicketCommand, RelativeSource={RelativeSource AncestorType=ListBox}}" CommandParameter="{Binding}" />
+                                    <Button Content="Ignorer" Style="{StaticResource Link}"
+                                            Command="{Binding DataContext.IgnoreCommand, RelativeSource={RelativeSource AncestorType=ListBox}}" CommandParameter="{Binding}" />
+                                </StackPanel>
+                                <TextBlock DockPanel.Dock="Right" Text="{Binding Status}" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                <StackPanel>
+                                    <TextBlock>
+                                        <Run Text="{Binding Duration, Mode=OneWay}" FontWeight="SemiBold" Foreground="{StaticResource Accent}" />
+                                        <Run Text="{Binding Title, Mode=OneWay}" FontWeight="SemiBold" />
+                                    </TextBlock>
+                                    <TextBlock Text="{Binding When}" FontSize="11" Foreground="{StaticResource Muted}" />
+                                    <TextBlock Text="{Binding Participants}" FontSize="11" Foreground="{StaticResource Muted}" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </DockPanel>
+
+        <Border Grid.Column="2" Style="{StaticResource Card}" Margin="0">
+            <views:WorkItemPickerView DataContext="{Binding Picker}" />
+        </Border>
+    </Grid>
+</UserControl>

@@ -1,0 +1,112 @@
+<UserControl x:Class="Kronos.App.Views.TodayView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="clr-namespace:Kronos.App.Views">
+    <Grid Margin="4,12,4,4">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="380" />
+            <ColumnDefinition Width="16" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- Colonne gauche : chronomètre + saisie -->
+        <DockPanel Grid.Column="0">
+            <Border DockPanel.Dock="Top" Style="{StaticResource Card}" Background="{StaticResource AccentSoft}"
+                    Visibility="{Binding IsRunning, Converter={StaticResource BoolToVis}}">
+                <StackPanel>
+                    <TextBlock Text="EN COURS" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Accent}" />
+                    <TextBlock Text="{Binding RunningLabel}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,4" />
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Content="■ Arrêter" Style="{StaticResource Primary}" Command="{Binding StopCommand}" Margin="0" />
+                        <TextBlock Text="{Binding Elapsed}" FontSize="26" FontFamily="Consolas" VerticalAlignment="Center" />
+                    </DockPanel>
+                </StackPanel>
+            </Border>
+
+            <Border DockPanel.Dock="Top" Style="{StaticResource Card}" BorderBrush="#F59E0B" Background="#FFFBEB"
+                    Visibility="{Binding HasIdle, Converter={StaticResource BoolToVis}}">
+                <StackPanel>
+                    <TextBlock Text="{Binding IdleText}" TextWrapping="Wrap" />
+                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                        <Button Content="Arrêter à l'heure du verrouillage" Command="{Binding StopAtIdleCommand}" />
+                        <Button Content="Garder" Style="{StaticResource Link}" Command="{Binding DismissIdleCommand}" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource Card}" Margin="0">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Bottom">
+                        <TextBlock Text="Commentaire / activité" Style="{StaticResource Label}" />
+                        <TextBox Text="{Binding Comment, UpdateSourceTrigger=PropertyChanged}"
+                                 ToolTip="Facultatif si un ticket est sélectionné" />
+
+                        <Button Content="▶ Démarrer le chronomètre" Style="{StaticResource Primary}" Command="{Binding StartCommand}"
+                                Margin="0,12,0,0" HorizontalAlignment="Stretch" />
+
+                        <TextBlock Text="… ou saisir directement une durée" Style="{StaticResource Label}" Margin="0,14,0,3" />
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Ajouter" Command="{Binding AddManualCommand}" Margin="6,0,0,0" />
+                            <DatePicker DockPanel.Dock="Right" SelectedDate="{Binding ManualDate}" Width="120" Margin="6,0,0,0" />
+                            <TextBox Text="{Binding ManualDuration, UpdateSourceTrigger=PropertyChanged}" ToolTip="1h30, 45m, 1.5, 2:15">
+                                <TextBox.InputBindings>
+                                    <KeyBinding Key="Enter" Command="{Binding AddManualCommand}" />
+                                </TextBox.InputBindings>
+                            </TextBox>
+                        </DockPanel>
+                        <TextBlock Text="{Binding Message}" Style="{StaticResource Hint}" Margin="0,8,0,0" Foreground="{StaticResource Accent}" />
+                    </StackPanel>
+                    <views:WorkItemPickerView DataContext="{Binding Picker}" Margin="0,0,0,8" />
+                </DockPanel>
+            </Border>
+        </DockPanel>
+
+        <!-- Colonne droite : saisies du jour -->
+        <DockPanel Grid.Column="2">
+            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="◀" Command="{Binding PreviousDayCommand}" ToolTip="Jour précédent" />
+                    <Button Content="Aujourd'hui" Command="{Binding GoTodayCommand}" />
+                    <Button Content="▶" Command="{Binding NextDayCommand}" ToolTip="Jour suivant" Margin="0" />
+                </StackPanel>
+                <TextBlock VerticalAlignment="Center">
+                    <Run Text="{Binding DayTitle, Mode=OneWay}" FontSize="18" FontWeight="SemiBold" />
+                    <Run Text="  " />
+                    <Run Text="{Binding DayTotal, Mode=OneWay}" FontSize="18" Foreground="{StaticResource Accent}" FontWeight="SemiBold" />
+                </TextBlock>
+            </DockPanel>
+
+            <DataGrid ItemsSource="{Binding Entries}">
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="" Binding="{Binding SourceIcon}" Width="30" />
+                    <DataGridTextColumn Header="Début" Binding="{Binding Start}" Width="55" />
+                    <DataGridTextColumn Header="Durée" Binding="{Binding Duration}" Width="75" />
+                    <DataGridTextColumn Header="Ticket / activité" Binding="{Binding Label}" Width="2*" />
+                    <DataGridTextColumn Header="Commentaire" Binding="{Binding Comment}" Width="*" />
+                    <DataGridTemplateColumn Header="Envoi" Width="90">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Sync}" ToolTip="{Binding SyncTooltip}" VerticalAlignment="Center" />
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTemplateColumn Width="110">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Content="Réessayer" Style="{StaticResource Link}"
+                                            Visibility="{Binding CanRetry, Converter={StaticResource BoolToVis}}"
+                                            Command="{Binding DataContext.RetryCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                            CommandParameter="{Binding}" />
+                                    <Button Content="🗑" Style="{StaticResource Link}" ToolTip="Supprimer"
+                                            Command="{Binding DataContext.DeleteCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                            CommandParameter="{Binding}" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                </DataGrid.Columns>
+            </DataGrid>
+        </DockPanel>
+    </Grid>
+</UserControl>

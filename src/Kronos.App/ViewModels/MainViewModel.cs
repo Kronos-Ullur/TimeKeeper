@@ -1,0 +1,87 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Kronos.Core.Abstractions;
+using Kronos.Core.Models;
+using Kronos.Core.Services;
+
+namespace Kronos.App.ViewModels;
+
+public sealed partial class MainViewModel : ObservableObject
+{
+    private readonly IKronosStore _store;
+    private readonly SyncService _sync;
+
+    public MainViewModel(IKronosStore store, SyncService sync, TodayViewModel today, HistoryViewModel history,
+        MeetingsViewModel meetings, ConnectorsViewModel connectors, SettingsViewModel settings)
+    {
+        _store = store;
+        _sync = sync;
+        Today = today;
+        History = history;
+        Meetings = meetings;
+        Connectors = connectors;
+        Settings = settings;
+        sync.StatusChanged += (_, _) => TodayViewModel.OnUi(() => _ = RefreshStatusAsync());
+        connectors.ConnectorsChanged += async (_, _) =>
+        {
+            await Today.Picker.LoadAsync();
+            await Meetings.Picker.LoadAsync();
+        };
+    }
+
+    public TodayViewModel Today { get; }
+    public HistoryViewModel History { get; }
+    public MeetingsViewModel Meetings { get; }
+    public ConnectorsViewModel Connectors { get; }
+    public SettingsViewModel Settings { get; }
+
+    [ObservableProperty] private int _selectedTab;
+    [ObservableProperty] private string _status = "";
+    [ObservableProperty] private bool _isOffline;
+
+    public async Task LoadAsync()
+    {
+        await Today.Picker.LoadAsync();
+        await Meetings.Picker.LoadAsync();
+        await Today.LoadAsync();
+        await History.LoadAsync();
+        await Meetings.LoadAsync();
+        await Connectors.LoadAsync();
+        await Settings.LoadAsync();
+        await RefreshStatusAsync();
+    }
+
+    public async Task RefreshStatusAsync()
+    {
+        var pending = (await _store.GetEntriesBySyncStatusAsync(SyncStatus.Pending)).Count;
+        var failed = (await _store.GetEntriesBySyncStatusAsync(SyncStatus.Failed)).Count;
+        var connectors = (await _store.GetConnectorsAsync()).Count(c => c.Enabled);
+        IsOffline = _sync.IsOffline;
+
+        var parts = new List<string>
+        {
+            connectors == 0 ? "Mode autonome (aucun outil connecté)" : _sync.IsOffline ? "Hors ligne" : "En ligne",
+        };
+        if (pending > 0) parts.Add($"{pending} saisie(s) en attente d'envoi");
+        if (failed > 0) parts.Add($"{failed} en échec");
+        if (_sync.LastSync is { } last) parts.Add($"dernière synchro {last:HH:mm}");
+        Status = string.Join(" · ", parts);
+    }
+
+    [RelayCommand]
+    private async Task SyncNowAsync()
+    {
+        Status = "Synchronisation…";
+        var result = await _sync.SyncPendingAsync(CancellationToken.None);
+        await _sync.RefreshWorkItemsAsync(CancellationToken.None);
+        await RefreshStatusAsync();
+        if (result.Synced > 0 || result.Failed > 0) await Today.LoadAsync();
+    }
+
+    public void Navigate(NotificationTarget target) => SelectedTab = target switch
+    {
+        NotificationTarget.History => 1,
+        NotificationTarget.Meetings => 2,
+        _ => 0,
+    };
+}
