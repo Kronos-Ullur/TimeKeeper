@@ -48,11 +48,19 @@
                                     <Button Content="Ignorer" Style="{StaticResource Link}"
                                             Command="{Binding DataContext.IgnoreCommand, RelativeSource={RelativeSource AncestorType=ListBox}}" CommandParameter="{Binding}" />
                                 </StackPanel>
+                                <Button DockPanel.Dock="Right" Content="Annuler l'imputation" Style="{StaticResource Link}" VerticalAlignment="Center"
+                                        ToolTip="Supprime la saisie (et le temps envoyé à l'outil) ; la réunion redevient à imputer"
+                                        Visibility="{Binding IsAssigned, Converter={StaticResource BoolToVis}}"
+                                        Command="{Binding DataContext.UnassignCommand, RelativeSource={RelativeSource AncestorType=ListBox}}" CommandParameter="{Binding}" />
+                                <Button DockPanel.Dock="Right" Content="Remettre à imputer" Style="{StaticResource Link}" VerticalAlignment="Center"
+                                        Visibility="{Binding IsIgnored, Converter={StaticResource BoolToVis}}"
+                                        Command="{Binding DataContext.RestoreCommand, RelativeSource={RelativeSource AncestorType=ListBox}}" CommandParameter="{Binding}" />
                                 <TextBlock DockPanel.Dock="Right" Text="{Binding Status}" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,8,0" />
                                 <StackPanel>
                                     <TextBlock>
                                         <Run Text="{Binding Duration, Mode=OneWay}" FontWeight="SemiBold" Foreground="{StaticResource Accent}" />
                                         <Run Text="{Binding Title, Mode=OneWay}" FontWeight="SemiBold" />
+                                        <Run Text="{Binding Refocus, Mode=OneWay}" Foreground="{StaticResource Muted}" />
                                     </TextBlock>
                                     <TextBlock Text="{Binding When}" FontSize="11" Foreground="{StaticResource Muted}" />
                                     <TextBlock Text="{Binding Participants}" FontSize="11" Foreground="{StaticResource Muted}" TextWrapping="Wrap" />
@@ -65,7 +73,54 @@
         </DockPanel>
 
         <Border Grid.Column="2" Style="{StaticResource Card}" Margin="0">
-            <views:WorkItemPickerView DataContext="{Binding Picker}" />
+            <DockPanel>
+                <!-- Détail de la réunion sélectionnée -->
+                <StackPanel DockPanel.Dock="Top" Margin="0,0,0,12"
+                            Visibility="{Binding Selected, Converter={x:Static views:Converters.NotNullToVisible}}">
+                    <TextBlock Text="Titre" Style="{StaticResource Label}" />
+                    <TextBox Text="{Binding EditTitle, UpdateSourceTrigger=PropertyChanged}" />
+                    <Grid Margin="0,8,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="10" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="Durée de l'appel" Style="{StaticResource Label}" Margin="0,0,0,3" />
+                            <TextBox Text="{Binding EditDuration, UpdateSourceTrigger=PropertyChanged}" ToolTip="1h30, 45m, 30s, 0:05:30">
+                                <TextBox.InputBindings>
+                                    <KeyBinding Key="Enter" Command="{Binding SaveCommand}" />
+                                </TextBox.InputBindings>
+                            </TextBox>
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="Temps de reprise" Style="{StaticResource Label}" Margin="0,0,0,3" />
+                            <TextBox Text="{Binding EditRefocus, UpdateSourceTrigger=PropertyChanged}"
+                                     ToolTip="Temps pour se remettre dans l'activité interrompue, ajouté à l'appel (0 pour aucun). Valeur par défaut : Paramètres.">
+                                <TextBox.InputBindings>
+                                    <KeyBinding Key="Enter" Command="{Binding SaveCommand}" />
+                                </TextBox.InputBindings>
+                            </TextBox>
+                        </StackPanel>
+                    </Grid>
+                    <TextBlock Text="{Binding ImputedPreview}" FontWeight="SemiBold" Foreground="{StaticResource Accent}" Margin="0,6,0,0" TextWrapping="Wrap" />
+                    <TextBlock Text="{Binding AssignedTo}" Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,6,0,0"
+                               Visibility="{Binding AssignedTo, Converter={x:Static views:Converters.NotEmptyToVisible}}" />
+                    <Button Margin="0,8,0,0" HorizontalAlignment="Left" Command="{Binding SaveCommand}">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                <Setter Property="Content" Value="Enregistrer titre et durées" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Selected.IsAssigned}" Value="True">
+                                        <Setter Property="Content" Value="Enregistrer (durée et ticket choisi ci-dessous)" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+                </StackPanel>
+                <views:WorkItemPickerView DataContext="{Binding Picker}" />
+            </DockPanel>
         </Border>
     </Grid>
 </UserControl>

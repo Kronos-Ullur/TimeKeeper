@@ -8,6 +8,7 @@ using Kronos.App.ViewModels;
 using Kronos.App.Views;
 using Kronos.Core.Abstractions;
 using Kronos.Core.Services;
+using Kronos.Infrastructure.Ai;
 using Kronos.Infrastructure.Connectors;
 using Kronos.Infrastructure.Graph;
 using Kronos.Infrastructure.Persistence;
@@ -50,6 +51,7 @@ public partial class App : Application
         services.AddSingleton<ISettingsStore>(sp => sp.GetRequiredService<SqliteKronosStore>());
         services.AddSingleton<IRuntimeStateStore>(sp => sp.GetRequiredService<SqliteKronosStore>());
         services.AddSingleton<IAlertLog>(sp => sp.GetRequiredService<SqliteKronosStore>());
+        services.AddSingleton<IAiSessionRepository>(sp => sp.GetRequiredService<SqliteKronosStore>());
 
         // Outils de gestion de projet : registre de descripteurs
         services.AddSingleton<IConnectorRegistry>(sp => new ConnectorRegistry(ConnectorRegistry.BuiltIn(sp.GetRequiredService<HttpClient>())));
@@ -71,6 +73,9 @@ public partial class App : Application
             new OutlookCalendarReader()));
         services.AddSingleton<ICallHistorySource, GraphCallHistorySource>();
 
+        // Agents d'IA : historique local de Claude Code (les autres agents passent par kronos-cli)
+        services.AddSingleton<IAiActivitySource>(_ => new ClaudeCodeActivitySource(Path.Combine(paths.DataFolder, "claude-code-cursor.json")));
+
         // Métier
         services.AddSingleton<TimeEntryService>();
         services.AddSingleton<TimerService>();
@@ -78,6 +83,7 @@ public partial class App : Application
         services.AddSingleton<SyncService>();
         services.AddSingleton<MeetingService>();
         services.AddSingleton<MeetingTracker>();
+        services.AddSingleton<AiSessionService>();
 
         // Interface
         services.AddSingleton<IDialogService, WpfDialogService>();
@@ -89,6 +95,7 @@ public partial class App : Application
         services.AddSingleton<TodayViewModel>();
         services.AddSingleton<HistoryViewModel>();
         services.AddSingleton<MeetingsViewModel>();
+        services.AddSingleton<AiSessionsViewModel>();
         services.AddSingleton<ConnectorsViewModel>();
         services.AddSingleton<MicrosoftGraphViewModel>();
         services.AddSingleton<SettingsViewModel>();

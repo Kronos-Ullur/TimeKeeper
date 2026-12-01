@@ -9,7 +9,7 @@ namespace Kronos.Infrastructure.Persistence;
 
 /// <summary>Base SQLite locale : source de vérité, utilisable sans réseau.</summary>
 public sealed class SqliteKronosStore :
-    ITimeEntryRepository, IWorkItemRepository, IConnectorRepository, IMeetingRepository,
+    ITimeEntryRepository, IWorkItemRepository, IConnectorRepository, IMeetingRepository, IAiSessionRepository,
     ISettingsStore, IRuntimeStateStore, IAlertLog
 {
     private const string SettingsKey = "settings";
@@ -69,6 +69,30 @@ public sealed class SqliteKronosStore :
         AddColumnIfMissing(c, "connectors", "type", "TEXT NOT NULL DEFAULT ''");
         for (int i = 1; i < LegacyKinds.Length; i++)
             Exec(c, $"UPDATE connectors SET type = '{LegacyKinds[i]}' WHERE type = '' AND kind = {i}");
+
+        // v5 : temps de travail des agents d'IA
+        Exec(c, """
+            CREATE TABLE IF NOT EXISTS ai_sessions (
+                id TEXT PRIMARY KEY, tool TEXT NOT NULL, external_id TEXT NOT NULL UNIQUE, session_key TEXT NOT NULL,
+                start_at TEXT NOT NULL, end_at TEXT NOT NULL, active_s INTEGER NOT NULL, folder TEXT NOT NULL,
+                branch TEXT NOT NULL, title TEXT NOT NULL, ticket_hint TEXT NULL, status INTEGER NOT NULL, time_entry_id TEXT NULL);
+            CREATE INDEX IF NOT EXISTS ix_ai_sessions_start ON ai_sessions(start_at);
+            """);
+
+        // v6 : correction des temps envoyés et historique des saisies
+        AddColumnIfMissing(c, "entries", "sent_json", "TEXT NULL");
+        AddColumnIfMissing(c, "entries", "deleted", "INTEGER NOT NULL DEFAULT 0");
+
+        // v7 : tickets en cache qui ne sont plus proposés (clos, réaffectés)
+        AddColumnIfMissing(c, "work_items", "active", "INTEGER NOT NULL DEFAULT 1");
+
+        // v8 : temps de reprise après une réunion
+        AddColumnIfMissing(c, "meetings", "refocus_s", "INTEGER NULL");
+        Exec(c, """
+            CREATE TABLE IF NOT EXISTS entry_history (
+                id TEXT PRIMARY KEY, entry_id TEXT NOT NULL, at TEXT NOT NULL, kind INTEGER NOT NULL, description TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS ix_entry_history_entry ON entry_history(entry_id, at);
+            """);
     }
 
     private static void AddColumnIfMissing(SqliteConnection c, string table, string column, string definition)
@@ -81,29 +105,62 @@ public sealed class SqliteKronosStore :
     // ---------- Saisies ----------
 
     public Task<IReadOnlyList<TimeEntry>> GetEntriesAsync(DateOnly from, DateOnly to) =>
-        QueryAsync("SELECT * FROM entries WHERE date >= $from AND date <= $to ORDER BY date, start",
+        QueryAsync($"SELECT {EntryColumns} FROM entries WHERE deleted = 0 AND date >= $from AND date <= $to ORDER BY date, start",
             ReadEntry, ("$from", D(from)), ("$to", D(to)));
 
     public Task<IReadOnlyList<TimeEntry>> GetEntriesBySyncStatusAsync(SyncStatus status) =>
-        QueryAsync("SELECT * FROM entries WHERE sync_status = $s ORDER BY date", ReadEntry, ("$s", (int)status));
+        QueryAsync($"SELECT {EntryColumns} FROM entries WHERE sync_status = $s ORDER BY date", ReadEntry, ("$s", (int)status));
 
     public async Task<TimeEntry?> GetEntryAsync(Guid id) =>
-        (await QueryAsync("SELECT * FROM entries WHERE id = $id", ReadEntry, ("$id", id.ToString()))).FirstOrDefault();
+        (await QueryAsync($"SELECT {EntryColumns} FROM entries WHERE id = $id", ReadEntry, ("$id", id.ToString()))).FirstOrDefault();
 
-    public Task SaveEntryAsync(TimeEntry e) => ExecAsync("""
-        INSERT INTO entries VALUES ($id,$date,$start,$dur,$wik,$wil,$proj,$con,$com,$src,$sync,$rid,$err,$upd)
+    private const string EntryColumns = """
+        id, date, start, duration_s, work_item_key, work_item_label, project, connector_id, comment, source,
+        sync_status, remote_id, sync_error, updated_at, sent_json, deleted
+        """;
+
+    public Task SaveEntryAsync(TimeEntry e) => ExecAsync($"""
+        INSERT INTO entries ({EntryColumns}) VALUES ($id,$date,$start,$dur,$wik,$wil,$proj,$con,$com,$src,$sync,$rid,$err,$upd,$sent,$del)
         ON CONFLICT(id) DO UPDATE SET date=$date, start=$start, duration_s=$dur, work_item_key=$wik,
             work_item_label=$wil, project=$proj, connector_id=$con, comment=$com, source=$src, sync_status=$sync,
-            remote_id=$rid, sync_error=$err, updated_at=$upd
+            remote_id=$rid, sync_error=$err, updated_at=$upd, sent_json=$sent, deleted=$del
         """,
         ("$id", e.Id.ToString()), ("$date", D(e.Date)), ("$start", T(e.Start)), ("$dur", (long)e.Duration.TotalSeconds),
         ("$wik", e.WorkItemKey), ("$wil", e.WorkItemLabel), ("$proj", e.Project), ("$con", e.ConnectorId.ToString()),
         ("$com", e.Comment), ("$src", (int)e.Source), ("$sync", (int)e.SyncStatus), ("$rid", e.RemoteId),
-        ("$err", e.SyncError), ("$upd", T(e.UpdatedAt)));
+        ("$err", e.SyncError), ("$upd", T(e.UpdatedAt)),
+        ("$sent", e.Sent is null ? null : JsonSerializer.Serialize(e.Sent)), ("$del", e.IsDeleted ? 1 : 0));
 
     public Task DeleteEntryAsync(Guid id) => ExecAsync("DELETE FROM entries WHERE id = $id", ("$id", id.ToString()));
 
-    private static TimeEntry ReadEntry(SqliteDataReader r) => new()
+    public Task AddEntryChangeAsync(EntryChange h) => ExecAsync(
+        "INSERT INTO entry_history (id, entry_id, at, kind, description) VALUES ($id, $e, $at, $k, $d)",
+        ("$id", h.Id.ToString()), ("$e", h.EntryId.ToString()), ("$at", T(h.At)), ("$k", (int)h.Kind), ("$d", h.Description));
+
+    public Task<IReadOnlyList<EntryChange>> GetEntryChangesAsync(Guid entryId) => QueryAsync(
+        "SELECT id, entry_id, at, kind, description FROM entry_history WHERE entry_id = $e ORDER BY at, rowid",
+        r => new EntryChange
+        {
+            Id = Guid.Parse(r.GetString(0)),
+            EntryId = Guid.Parse(r.GetString(1)),
+            At = ParseT(r, 2) ?? default,
+            Kind = (EntryChangeKind)r.GetInt32(3),
+            Description = r.GetString(4),
+        },
+        ("$e", entryId.ToString()));
+
+    private static TimeEntry ReadEntry(SqliteDataReader r)
+    {
+        var e = ReadEntryColumns(r);
+        e.Sent = r.IsDBNull(14) ? null : JsonSerializer.Deserialize<SentTime>(r.GetString(14));
+        e.IsDeleted = r.GetInt64(15) != 0;
+        // Saisies envoyées avant la v6 : l'outil contient ce que la saisie décrit.
+        if (e.Sent is null && e.SyncStatus == SyncStatus.Synced && e.BelongsRemote)
+            e.Sent = SentTime.Of(e, e.RemoteId ?? "");
+        return e;
+    }
+
+    private static TimeEntry ReadEntryColumns(SqliteDataReader r) => new()
     {
         Id = Guid.Parse(r.GetString(0)),
         Date = DateOnly.ParseExact(r.GetString(1), "yyyy-MM-dd", CultureInfo.InvariantCulture),
@@ -126,11 +183,11 @@ public sealed class SqliteKronosStore :
     public Task<IReadOnlyList<WorkItem>> SearchWorkItemsAsync(string? text, int limit = 30)
     {
         if (string.IsNullOrWhiteSpace(text))
-            return QueryAsync("SELECT * FROM work_items ORDER BY last_used IS NULL, last_used DESC, title LIMIT $l",
+            return QueryAsync("SELECT * FROM work_items WHERE active = 1 ORDER BY last_used IS NULL, last_used DESC, title LIMIT $l",
                 ReadWorkItem, ("$l", limit));
         return QueryAsync("""
             SELECT * FROM work_items
-            WHERE external_id LIKE $t OR title LIKE $t OR project LIKE $t OR reference LIKE $t
+            WHERE active = 1 AND (external_id LIKE $t OR title LIKE $t OR project LIKE $t OR reference LIKE $t)
             ORDER BY last_used IS NULL, last_used DESC, title LIMIT $l
             """, ReadWorkItem, ("$t", $"%{text.Trim()}%"), ("$l", limit));
     }
@@ -154,6 +211,24 @@ public sealed class SqliteKronosStore :
                 ("$p", w.Project), ("$s", w.Status), ("$u", w.Url), ("$lu", T(w.LastUsed)), ("$r", w.Reference));
             cmd.Transaction = tx;
             await cmd.ExecuteNonQueryAsync();
+        }
+        await tx.CommitAsync();
+    }
+
+    public async Task RetainWorkItemsAsync(Guid connectorId, IReadOnlyCollection<string> keys)
+    {
+        await using var c = Open();
+        await using var tx = c.BeginTransaction();
+        await using (var hide = Command(c, "UPDATE work_items SET active = 0 WHERE connector_id = $c", ("$c", connectorId.ToString())))
+        {
+            hide.Transaction = tx;
+            await hide.ExecuteNonQueryAsync();
+        }
+        foreach (var key in keys)
+        {
+            await using var show = Command(c, "UPDATE work_items SET active = 1 WHERE key = $k", ("$k", key));
+            show.Transaction = tx;
+            await show.ExecuteNonQueryAsync();
         }
         await tx.CommitAsync();
     }
@@ -226,7 +301,7 @@ public sealed class SqliteKronosStore :
     // ---------- Réunions ----------
 
     public Task<IReadOnlyList<DetectedMeeting>> GetMeetingsAsync(DateOnly from, DateOnly to) =>
-        QueryAsync("SELECT id, start_at, end_at, title, participants, status, time_entry_id, external_id, source FROM meetings WHERE start_at >= $f AND start_at < $t ORDER BY start_at DESC", r => new DetectedMeeting
+        QueryAsync("SELECT id, start_at, end_at, title, participants, status, time_entry_id, external_id, source, refocus_s FROM meetings WHERE start_at >= $f AND start_at < $t ORDER BY start_at DESC", r => new DetectedMeeting
         {
             Id = Guid.Parse(r.GetString(0)),
             Start = ParseT(r, 1)!.Value,
@@ -237,16 +312,51 @@ public sealed class SqliteKronosStore :
             TimeEntryId = r.IsDBNull(6) ? null : Guid.Parse(r.GetString(6)),
             ExternalId = r.IsDBNull(7) ? null : r.GetString(7),
             Source = (MeetingSource)r.GetInt32(8),
+            Refocus = r.IsDBNull(9) ? null : TimeSpan.FromSeconds(r.GetInt64(9)),
         }, ("$f", T(from.ToDateTime(TimeOnly.MinValue))), ("$t", T(to.AddDays(1).ToDateTime(TimeOnly.MinValue))));
 
     public Task SaveMeetingAsync(DetectedMeeting m) => ExecAsync("""
-        INSERT INTO meetings (id, start_at, end_at, title, participants, status, time_entry_id, external_id, source)
-        VALUES ($id,$s,$e,$t,$p,$st,$te,$x,$src)
+        INSERT INTO meetings (id, start_at, end_at, title, participants, status, time_entry_id, external_id, source, refocus_s)
+        VALUES ($id,$s,$e,$t,$p,$st,$te,$x,$src,$rf)
         ON CONFLICT(id) DO UPDATE SET start_at=$s, end_at=$e, title=$t, participants=$p, status=$st, time_entry_id=$te,
-            external_id=$x, source=$src
+            external_id=$x, source=$src, refocus_s=$rf
         """,
         ("$id", m.Id.ToString()), ("$s", T(m.Start)), ("$e", T(m.End)), ("$t", m.Title), ("$p", m.Participants),
-        ("$st", (int)m.Status), ("$te", m.TimeEntryId?.ToString()), ("$x", m.ExternalId), ("$src", (int)m.Source));
+        ("$st", (int)m.Status), ("$te", m.TimeEntryId?.ToString()), ("$x", m.ExternalId), ("$src", (int)m.Source),
+        ("$rf", m.Refocus is { } rf ? (long)rf.TotalSeconds : null));
+
+    // ---------- Sessions d'IA ----------
+
+    public Task<IReadOnlyList<AiSession>> GetAiSessionsAsync(DateOnly from, DateOnly to) =>
+        QueryAsync("""
+            SELECT id, tool, external_id, session_key, start_at, end_at, active_s, folder, branch, title, ticket_hint, status, time_entry_id
+            FROM ai_sessions WHERE start_at >= $f AND start_at < $t ORDER BY start_at DESC
+            """, r => new AiSession
+        {
+            Id = Guid.Parse(r.GetString(0)),
+            Tool = r.GetString(1),
+            ExternalId = r.GetString(2),
+            SessionKey = r.GetString(3),
+            Start = ParseT(r, 4)!.Value,
+            End = ParseT(r, 5)!.Value,
+            Active = TimeSpan.FromSeconds(r.GetInt64(6)),
+            Folder = r.GetString(7),
+            Branch = r.GetString(8),
+            Title = r.GetString(9),
+            TicketHint = r.IsDBNull(10) ? null : r.GetString(10),
+            Status = (AiSessionStatus)r.GetInt32(11),
+            TimeEntryId = r.IsDBNull(12) ? null : Guid.Parse(r.GetString(12)),
+        }, ("$f", T(from.ToDateTime(TimeOnly.MinValue))), ("$t", T(to.AddDays(1).ToDateTime(TimeOnly.MinValue))));
+
+    public Task SaveAiSessionAsync(AiSession a) => ExecAsync("""
+        INSERT INTO ai_sessions (id, tool, external_id, session_key, start_at, end_at, active_s, folder, branch, title, ticket_hint, status, time_entry_id)
+        VALUES ($id,$tool,$x,$k,$s,$e,$a,$f,$b,$t,$h,$st,$te)
+        ON CONFLICT(id) DO UPDATE SET tool=$tool, external_id=$x, session_key=$k, start_at=$s, end_at=$e, active_s=$a,
+            folder=$f, branch=$b, title=$t, ticket_hint=$h, status=$st, time_entry_id=$te
+        """,
+        ("$id", a.Id.ToString()), ("$tool", a.Tool), ("$x", a.ExternalId), ("$k", a.SessionKey), ("$s", T(a.Start)), ("$e", T(a.End)),
+        ("$a", (long)a.Active.TotalSeconds), ("$f", a.Folder), ("$b", a.Branch), ("$t", a.Title), ("$h", a.TicketHint),
+        ("$st", (int)a.Status), ("$te", a.TimeEntryId?.ToString()));
 
     // ---------- Paramètres & alertes ----------
 

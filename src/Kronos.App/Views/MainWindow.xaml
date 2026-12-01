@@ -52,6 +52,18 @@
                 </TabItem.Header>
                 <views:MeetingsView DataContext="{Binding Meetings}" />
             </TabItem>
+            <TabItem>
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="🤖  Sessions IA" />
+                        <Border Background="{StaticResource Danger}" CornerRadius="8" Padding="6,0" Margin="6,0,0,0"
+                                Visibility="{Binding AiSessions.PendingCount, Converter={x:Static views:Converters.PositiveToVisible}}">
+                            <TextBlock Text="{Binding AiSessions.PendingCount}" Foreground="White" FontSize="11" />
+                        </Border>
+                    </StackPanel>
+                </TabItem.Header>
+                <views:AiSessionsView DataContext="{Binding AiSessions}" />
+            </TabItem>
             <TabItem Header="🔌  Connecteurs">
                 <views:ConnectorsView DataContext="{Binding Connectors}" />
             </TabItem>

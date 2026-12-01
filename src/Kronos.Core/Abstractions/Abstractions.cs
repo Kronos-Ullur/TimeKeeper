@@ -24,6 +24,10 @@ public interface ITimeEntryRepository
     Task<TimeEntry?> GetEntryAsync(Guid id);
     Task SaveEntryAsync(TimeEntry entry);
     Task DeleteEntryAsync(Guid id);
+
+    /// <summary>Historique des modifications : jamais effacé, même quand la saisie l'est.</summary>
+    Task AddEntryChangeAsync(EntryChange change);
+    Task<IReadOnlyList<EntryChange>> GetEntryChangesAsync(Guid entryId);
 }
 
 public interface IWorkItemRepository
@@ -31,6 +35,12 @@ public interface IWorkItemRepository
     Task<IReadOnlyList<WorkItem>> SearchWorkItemsAsync(string? text, int limit = 30);
     Task<WorkItem?> GetWorkItemAsync(string key);
     Task SaveWorkItemsAsync(IEnumerable<WorkItem> items);
+
+    /// <summary>
+    /// Ne propose plus, pour ce connecteur, que les tickets listés. Les autres restent en cache (saisies existantes)
+    /// mais disparaissent de la recherche.
+    /// </summary>
+    Task RetainWorkItemsAsync(Guid connectorId, IReadOnlyCollection<string> keys);
     Task<int> NextLocalWorkItemNumberAsync();
 }
 
@@ -45,6 +55,25 @@ public interface IMeetingRepository
 {
     Task<IReadOnlyList<DetectedMeeting>> GetMeetingsAsync(DateOnly from, DateOnly to);
     Task SaveMeetingAsync(DetectedMeeting meeting);
+}
+
+public interface IAiSessionRepository
+{
+    /// <summary>Sessions dont le début tombe dans la période (bornes incluses).</summary>
+    Task<IReadOnlyList<AiSession>> GetAiSessionsAsync(DateOnly from, DateOnly to);
+    Task SaveAiSessionAsync(AiSession session);
+}
+
+/// <summary>Historique local d'un agent d'IA, lu de façon incrémentale.</summary>
+public interface IAiActivitySource
+{
+    string Tool { get; }
+
+    /// <summary>Échanges postérieurs à la dernière lecture validée (et au plus tôt <paramref name="since"/>).</summary>
+    Task<AiActivityBatch> ReadNewAsync(AiTrackingSettings settings, DateTime since, CancellationToken ct);
+
+    /// <summary>Valide la lecture une fois les échanges enregistrés : ils ne seront plus relus.</summary>
+    void Commit();
 }
 
 /// <summary>Préférences de l'utilisateur (modifiées uniquement depuis les écrans de paramétrage).</summary>
@@ -82,10 +111,22 @@ public interface IProjectConnector
     Task<string> TestConnectionAsync(CancellationToken ct);
 
     Task<IReadOnlyList<RemoteWorkItem>> FetchAssignedAsync(CancellationToken ct);
+
+    /// <summary>
+    /// true : <see cref="FetchAssignedAsync"/> est la liste complète des tickets à proposer ; les tickets en cache qui
+    /// n'y figurent plus (clos, réaffectés) cessent d'être proposés.
+    /// </summary>
+    bool OffersOnlyAssigned => false;
     Task<IReadOnlyList<RemoteWorkItem>> SearchAsync(string text, CancellationToken ct);
 
     /// <summary>Envoie le temps et renvoie l'identifiant distant de la saisie.</summary>
     Task<string> LogTimeAsync(string externalId, TimeEntry entry, CancellationToken ct);
+
+    /// <summary>Corrige un temps déjà envoyé sur le même ticket et renvoie le (nouvel) identifiant distant.</summary>
+    Task<string> UpdateTimeAsync(SentTime sent, TimeEntry entry, CancellationToken ct);
+
+    /// <summary>Retire un temps déjà envoyé. Un temps déjà absent de l'outil n'est pas une erreur.</summary>
+    Task DeleteTimeAsync(SentTime sent, CancellationToken ct);
 
     Task<RemoteWorkItem> CreateWorkItemAsync(string title, string? description, CancellationToken ct);
 }
@@ -228,6 +269,7 @@ public enum NotificationTarget
     Today,
     History,
     Meetings,
+    AiSessions,
 }
 
 public interface INotifier

@@ -118,6 +118,68 @@ public sealed class TodayViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task Edit_loads_entry_and_saves_new_duration_and_ticket()
+    {
+        var item = new WorkItem { ConnectorId = ConnectorConfig.LocalId, ExternalId = "LOC-7", Title = "Support", Project = "Run" };
+        await _db.Store.SaveWorkItemsAsync([item]);
+        await _entries.AddAsync(new TimeEntry { Date = new(2026, 11, 25), Duration = TimeSpan.FromMinutes(45), WorkItemLabel = "Veille", Comment = "Veille" }, null);
+        await _vm.LoadAsync();
+
+        await _vm.EditCommand.ExecuteAsync(_vm.Entries[0]);
+        Assert.True(_vm.IsEditing);
+        Assert.Equal("0:45", _vm.ManualDuration);
+        Assert.Equal("Veille", _vm.Comment);
+        Assert.Null(_vm.Picker.Selected);
+
+        _vm.ManualDuration = "1h15";
+        await _vm.Picker.SelectAsync(item.Key);
+        await _vm.SaveEditCommand.ExecuteAsync(null);
+
+        Assert.False(_vm.IsEditing);
+        var row = Assert.Single(_vm.Entries);
+        Assert.Equal("1 h 15", row.Duration);
+        Assert.Equal("LOC-7 · Support", row.Label);
+        Assert.Equal("Run", row.Project);
+    }
+
+    [Fact]
+    public async Task Edit_shows_entry_history_newest_first()
+    {
+        var entry = await _entries.AddAsync(new TimeEntry { Date = new(2026, 11, 25), Duration = TimeSpan.FromHours(1), WorkItemLabel = "Veille", Comment = "Veille" }, null);
+        _clock.Advance(TimeSpan.FromMinutes(10));
+        await _entries.ModifyAsync(entry.Id, entry.Date, TimeSpan.FromHours(2), "Veille", null);
+        await _vm.LoadAsync();
+
+        await _vm.EditCommand.ExecuteAsync(_vm.Entries[0]);
+
+        Assert.Equal(["Modification", "Création"], _vm.EditHistory.Select(h => h.Kind));
+        Assert.Contains("1 h → 2 h", _vm.EditHistory[0].Description);
+        Assert.Equal("25/11/2026 10:10", _vm.EditHistory[0].At);
+
+        _vm.CancelEditCommand.Execute(null);
+        Assert.Empty(_vm.EditHistory);
+    }
+
+    [Fact]
+    public async Task Edit_preselects_current_ticket_and_can_be_cancelled()
+    {
+        var item = new WorkItem { ConnectorId = ConnectorConfig.LocalId, ExternalId = "LOC-8", Title = "Recette", Project = "Run" };
+        await _db.Store.SaveWorkItemsAsync([item]);
+        await _entries.AddAsync(new TimeEntry { Date = new(2026, 11, 25), Duration = TimeSpan.FromHours(2) }, item);
+        await _vm.LoadAsync();
+
+        await _vm.EditCommand.ExecuteAsync(_vm.Entries[0]);
+        Assert.Equal(item.Key, _vm.Picker.Selected?.Key);
+
+        _vm.ManualDuration = "3h";
+        _vm.CancelEditCommand.Execute(null);
+
+        Assert.False(_vm.IsEditing);
+        Assert.Null(_vm.Picker.Selected);
+        Assert.Equal(TimeSpan.FromHours(2), Assert.Single(await _db.Store.GetEntriesAsync(new(2026, 11, 25), new(2026, 11, 25))).Duration);
+    }
+
+    [Fact]
     public async Task Timer_start_and_stop_create_an_entry()
     {
         _vm.Comment = "Revue de code";
@@ -210,7 +272,62 @@ public sealed class ConnectorsViewModelTests : IDisposable
         Assert.Equal("id", _vm.Fields.Single(f => f.Field.Key == ConnectorConfig.UserNameKey).Value);
     }
 
+    [Fact]
+    public void Adding_twice_keeps_the_form_fields()
+    {
+        _vm.NewCommand.Execute(null);
+        _vm.NewCommand.Execute(null); // même type qu'avant : OnTypeChanged n'est pas rappelé
+
+        Assert.Contains(_vm.Fields, f => f.Field.Key == ConnectorConfig.BaseUrlKey);
+    }
+
+    [Fact]
+    public async Task Saving_a_new_azure_devops_connector()
+    {
+        _handler.Respond(HttpStatusCode.OK, """{"workItems":[]}"""); // import des tickets (WIQL)
+        _vm.NewCommand.Execute(null);
+        _vm.Type = _vm.Types.Single(t => t.Type == "azure-devops");
+        Set(ConnectorConfig.BaseUrlKey, "https://dev.azure.com/acme");
+        Set(ConnectorConfig.ProjectKey, "Kronos");
+        Set(ConnectorConfig.SecretKey, "pat");
+
+        await _vm.SaveCommand.ExecuteAsync(null);
+
+        Assert.StartsWith("Enregistré", _vm.Message);
+        var saved = (await _db.Store.GetConnectorsAsync()).Single();
+        Assert.Equal(("azure-devops", "Azure DevOps Boards", "pat"), (saved.Type, saved.Name, saved.Secret));
+    }
+
     private void Set(string key, string value) => _vm.Fields.Single(f => f.Field.Key == key).Value = value;
+}
+
+public class PasswordBindingTests
+{
+    private static void OnSta(Action action)
+    {
+        Exception? error = null;
+        var thread = new Thread(() => { try { action(); } catch (Exception ex) { error = ex; } });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (error is not null) throw new Xunit.Sdk.XunitException(error.ToString());
+    }
+
+    [Fact]
+    public void Typing_in_an_initially_empty_password_box_updates_the_source()
+    {
+        OnSta(() =>
+        {
+            var field = new ConnectorFieldViewModel(new ConnectorField("Secret", "Jeton", ConnectorFieldKind.Secret), "");
+            var box = new System.Windows.Controls.PasswordBox { DataContext = field };
+            System.Windows.Data.BindingOperations.SetBinding(box, Kronos.App.Views.PasswordBinding.PasswordProperty,
+                new System.Windows.Data.Binding(nameof(ConnectorFieldViewModel.Value)) { Mode = System.Windows.Data.BindingMode.TwoWay });
+
+            box.Password = "pat-123";
+
+            Assert.Equal("pat-123", field.Value);
+        });
+    }
 }
 
 public sealed class SettingsAndMicrosoft365ViewModelTests : IDisposable

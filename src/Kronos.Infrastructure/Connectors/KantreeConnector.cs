@@ -62,19 +62,33 @@ public sealed class KantreeConnector(HttpClient http, ConnectorConfig config) : 
             .ToList();
     }
 
-    public override async Task<string> LogTimeAsync(string externalId, TimeEntry entry, CancellationToken ct)
+    public override Task<string> LogTimeAsync(string externalId, TimeEntry entry, CancellationToken ct) =>
+        AdjustAsync(externalId, entry.Duration.TotalHours,
+            $"⏱ Kronos : {DurationParser.Format(entry.Duration)} le {entry.Date:dd/MM/yyyy}", entry.Comment, ct);
+
+    /// <summary>Corrige le champ de temps de la différence et laisse un commentaire de correction.</summary>
+    public override Task<string> UpdateTimeAsync(SentTime sent, TimeEntry entry, CancellationToken ct) =>
+        AdjustAsync(sent.ExternalId, entry.Duration.TotalHours - sent.Duration.TotalHours,
+            $"⏱ Kronos : correction — {DurationParser.Format(sent.Duration)} le {sent.Date:dd/MM/yyyy} → " +
+            $"{DurationParser.Format(entry.Duration)} le {entry.Date:dd/MM/yyyy}", entry.Comment, ct);
+
+    public override Task DeleteTimeAsync(SentTime sent, CancellationToken ct) =>
+        IgnoreNotFoundAsync(() => AdjustAsync(sent.ExternalId, -sent.Duration.TotalHours,
+            $"⏱ Kronos : annulation de {DurationParser.Format(sent.Duration)} saisies le {sent.Date:dd/MM/yyyy}", "", ct));
+
+    private async Task<string> AdjustAsync(string externalId, double deltaHours, string title, string comment, CancellationToken ct)
     {
         var card = Uri.EscapeDataString(externalId);
         var field = Config.Option(TimeFieldOption);
         var fieldNote = "";
 
-        if (field.Length > 0)
+        if (field.Length > 0 && Math.Round(deltaHours, 2) != 0)
         {
             try
             {
                 var json = await SendAsync(HttpMethod.Get, $"{Root}/cards/{card}", null, ct);
                 var current = ReadNumber(json, field);
-                var total = Math.Round(current + entry.Duration.TotalHours, 2);
+                var total = Math.Max(0, Math.Round(current + deltaHours, 2));
                 await SendAsync(HttpMethod.Post, $"{Root}/cards/{card}/attributes",
                     Json(new { attributes = new Dictionary<string, object> { [field] = total } }), ct);
                 fieldNote = $" (total « {field} » : {total.ToString("0.##", CultureInfo.GetCultureInfo("fr-FR"))} h)";
@@ -85,8 +99,7 @@ public sealed class KantreeConnector(HttpClient http, ConnectorConfig config) : 
             }
         }
 
-        var message = $"⏱ Kronos : {DurationParser.Format(entry.Duration)} le {entry.Date:dd/MM/yyyy}{fieldNote}" +
-                      (string.IsNullOrWhiteSpace(entry.Comment) ? "" : $"\n{entry.Comment}");
+        var message = title + fieldNote + (string.IsNullOrWhiteSpace(comment) ? "" : "\n" + comment);
         var result = await SendAsync(HttpMethod.Post, $"{Root}/cards/{card}/comments", Json(new { message }), ct);
         return Str(result?["id"]) is { } id ? $"comment:{id}" : $"card:{externalId}";
     }

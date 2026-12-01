@@ -66,21 +66,46 @@ public sealed class AzureDevOpsConnector(HttpClient http, ConnectorConfig config
         return json?["value"]?.AsArray().Select(w => ToItem(w!)).ToList() ?? [];
     }
 
-    public override async Task<string> LogTimeAsync(string externalId, TimeEntry entry, CancellationToken ct)
+    public override Task<string> LogTimeAsync(string externalId, TimeEntry entry, CancellationToken ct) =>
+        AdjustAsync(externalId, entry.Duration.TotalHours,
+            $"Kronos : {DurationParser.Format(entry.Duration)} le {entry.Date:dd/MM/yyyy}" +
+            (string.IsNullOrWhiteSpace(entry.Comment) ? "" : $" — {entry.Comment}"), ct);
+
+    /// <summary>Pas de worklog dans Azure DevOps : on corrige les compteurs de la différence et on trace la correction.</summary>
+    public override Task<string> UpdateTimeAsync(SentTime sent, TimeEntry entry, CancellationToken ct) =>
+        AdjustAsync(sent.ExternalId, entry.Duration.TotalHours - sent.Duration.TotalHours,
+            $"Kronos : correction — {DurationParser.Format(sent.Duration)} le {sent.Date:dd/MM/yyyy} → " +
+            $"{DurationParser.Format(entry.Duration)} le {entry.Date:dd/MM/yyyy}" +
+            (string.IsNullOrWhiteSpace(entry.Comment) ? "" : $" — {entry.Comment}"), ct);
+
+    public override async Task DeleteTimeAsync(SentTime sent, CancellationToken ct)
+    {
+        try
+        {
+            await AdjustAsync(sent.ExternalId, -sent.Duration.TotalHours,
+                $"Kronos : annulation de {DurationParser.Format(sent.Duration)} saisies le {sent.Date:dd/MM/yyyy}", ct);
+        }
+        catch (ConnectorException ex) when (IsStatus(ex, HttpStatusCode.NotFound))
+        {
+            // Work item supprimé : plus rien à retirer.
+        }
+    }
+
+    /// <summary>Ajoute (ou retire) des heures au travail effectué, l'inverse au reste à faire, et commente.</summary>
+    private async Task<string> AdjustAsync(string externalId, double deltaHours, string note, CancellationToken ct)
     {
         var item = await SendAsync(HttpMethod.Get, $"{BaseUrl}/_apis/wit/workitems/{externalId}?{Api}", null, ct);
         var fields = item?["fields"];
-        var hours = Math.Round(entry.Duration.TotalHours, 2);
-        var history = WebUtility.HtmlEncode(
-            $"Kronos : {DurationParser.Format(entry.Duration)} le {entry.Date:dd/MM/yyyy}" +
-            (string.IsNullOrWhiteSpace(entry.Comment) ? "" : $" — {entry.Comment}"));
+        var hours = Math.Round(deltaHours, 2);
+        var history = WebUtility.HtmlEncode(note);
 
-        var ops = new List<object>
+        var ops = new List<object>();
+        if (hours != 0)
         {
-            new { op = "add", path = $"/fields/{CompletedWork}", value = ReadDouble(fields, CompletedWork) + hours },
-        };
-        if (fields?[RemainingWork] is not null)
-            ops.Add(new { op = "add", path = $"/fields/{RemainingWork}", value = Math.Max(0, ReadDouble(fields, RemainingWork) - hours) });
+            ops.Add(new { op = "add", path = $"/fields/{CompletedWork}", value = Math.Max(0, Math.Round(ReadDouble(fields, CompletedWork) + hours, 2)) });
+            if (fields?[RemainingWork] is not null)
+                ops.Add(new { op = "add", path = $"/fields/{RemainingWork}", value = Math.Max(0, Math.Round(ReadDouble(fields, RemainingWork) - hours, 2)) });
+        }
         ops.Add(new { op = "add", path = "/fields/System.History", value = history });
 
         JsonNode? result;

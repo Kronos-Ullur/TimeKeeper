@@ -22,13 +22,17 @@ public sealed class EntryRow(TimeEntry entry)
     public string SourceIcon => Entry.Source switch
     {
         EntrySource.Meeting => "📞",
+        EntrySource.Ai => "🤖",
         EntrySource.Timer => "⏱",
         _ => "✎",
     };
 
+    private bool IsCorrection => Entry.SyncStatus == SyncStatus.Pending && Entry.Sent is not null;
+
     public string Sync => Entry.SyncStatus switch
     {
         SyncStatus.LocalOnly => "Local",
+        SyncStatus.Pending when IsCorrection => "Correction en attente",
         SyncStatus.Pending => "En attente",
         SyncStatus.Synced => "Envoyé ✓",
         SyncStatus.Failed => "Échec",
@@ -38,8 +42,29 @@ public sealed class EntryRow(TimeEntry entry)
     public string SyncTooltip => Entry.SyncError ?? Entry.SyncStatus switch
     {
         SyncStatus.LocalOnly => "Saisie conservée uniquement dans Kronos.",
+        SyncStatus.Pending when IsCorrection =>
+            $"Déjà envoyée ({DurationParser.Format(Entry.Sent!.Duration)} le {Entry.Sent.Date:dd/MM} sur {Entry.Sent.ExternalId}) : " +
+            "la correction sera répercutée dès que l'outil sera joignable.",
         SyncStatus.Pending => "Sera envoyée dès que l'outil sera joignable.",
         SyncStatus.Synced => $"Envoyée (réf. {Entry.RemoteId}).",
+        _ => "",
+    };
+}
+
+public sealed class HistoryRow(EntryChange change)
+{
+    public string At => change.At.ToString("dd/MM/yyyy HH:mm");
+    public string Description => change.Description;
+
+    public string Kind => change.Kind switch
+    {
+        EntryChangeKind.Created => "Création",
+        EntryChangeKind.Modified => "Modification",
+        EntryChangeKind.Deleted => "Suppression",
+        EntryChangeKind.Sent => "Envoi",
+        EntryChangeKind.RemoteUpdated => "Correction envoyée",
+        EntryChangeKind.RemoteDeleted => "Retrait distant",
+        EntryChangeKind.SyncFailed => "Échec d'envoi",
         _ => "",
     };
 }
@@ -71,6 +96,9 @@ public sealed partial class TodayViewModel : ObservableObject
     public WorkItemPickerViewModel Picker { get; }
     public ObservableCollection<EntryRow> Entries { get; } = [];
 
+    /// <summary>Historique de la saisie en cours de modification (le plus récent en premier).</summary>
+    public ObservableCollection<HistoryRow> EditHistory { get; } = [];
+
     [ObservableProperty] private DateTime _day;
     [ObservableProperty] private string _dayTotal = "";
     [ObservableProperty] private string _comment = "";
@@ -82,6 +110,9 @@ public sealed partial class TodayViewModel : ObservableObject
     [ObservableProperty] private string _message = "";
     [ObservableProperty] private bool _hasIdle;
     [ObservableProperty] private string _idleText = "";
+    [ObservableProperty] private bool _isEditing;
+    [ObservableProperty] private string _editingTitle = "";
+    private TimeEntry? _editing;
 
     public string DayTitle => Day.Date == _clock.Now.Date ? "Aujourd'hui" : Day.ToString("dddd d MMMM");
 
@@ -166,11 +197,79 @@ public sealed partial class TodayViewModel : ObservableObject
     private async Task DeleteAsync(EntryRow? row)
     {
         if (row is null) return;
-        var warning = row.Entry.SyncStatus == SyncStatus.Synced
-            ? "\n\nCette saisie a déjà été envoyée : elle ne sera supprimée que dans Kronos."
+        var warning = row.Entry.Sent is not null
+            ? "\n\nCette saisie a déjà été envoyée : le temps sera aussi retiré de l'outil source."
             : "";
         if (!_dialogs.Confirm($"Supprimer {row.Duration} sur « {row.Label} » ?{warning}")) return;
         await _entries.DeleteAsync(row.Entry.Id);
+        if (_editing?.Id == row.Entry.Id) EndEdit();
+    }
+
+    /// <summary>Charge une saisie dans le formulaire de gauche pour la corriger (durée, date, ticket, commentaire).</summary>
+    [RelayCommand]
+    private async Task EditAsync(EntryRow? row)
+    {
+        if (row is null) return;
+        var e = row.Entry;
+        _editing = e;
+        IsEditing = true;
+        EditingTitle = $"Modifier {row.Duration} du {e.Date:dd/MM} sur « {row.Label} »";
+        ManualDuration = DurationParser.ToEditText(e.Duration);
+        ManualDate = e.Date.ToDateTime(TimeOnly.MinValue);
+        Comment = e.Comment;
+        await Picker.SelectAsync(e.WorkItemKey);
+        Message = e.Sent is not null
+            ? "Déjà envoyée : la correction sera aussi faite dans l'outil source."
+            : "";
+        await LoadHistoryAsync(e.Id);
+    }
+
+    private async Task LoadHistoryAsync(Guid id)
+    {
+        EditHistory.Clear();
+        foreach (var change in (await _entries.GetHistoryAsync(id)).Reverse())
+            EditHistory.Add(new HistoryRow(change));
+    }
+
+    [RelayCommand]
+    private async Task SaveEditAsync()
+    {
+        if (_editing is not { } entry) return;
+        if (!DurationParser.TryParse(ManualDuration, out var duration))
+        {
+            Message = "Durée invalide. Exemples : 1h30, 45m, 1.5, 2:15";
+            return;
+        }
+        try
+        {
+            var saved = await _entries.ModifyAsync(entry.Id, DateOnly.FromDateTime(ManualDate), duration, Comment, Picker.Selected);
+            EndEdit();
+            Message = $"Saisie modifiée : {DurationParser.Format(saved.Duration)} sur {saved.WorkItemLabel}.";
+            Day = saved.Date.ToDateTime(TimeOnly.MinValue);
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            Message = ex.Message;
+        }
+    }
+
+    [RelayCommand]
+    private void CancelEdit()
+    {
+        EndEdit();
+        Message = "";
+    }
+
+    private void EndEdit()
+    {
+        _editing = null;
+        IsEditing = false;
+        EditingTitle = "";
+        EditHistory.Clear();
+        ManualDuration = "";
+        ManualDate = Day;
+        Comment = "";
+        Picker.Selected = null;
     }
 
     [RelayCommand]

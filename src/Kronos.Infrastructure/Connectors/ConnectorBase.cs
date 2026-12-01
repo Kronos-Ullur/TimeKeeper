@@ -23,10 +23,31 @@ public abstract class ConnectorBase(HttpClient http, ConnectorConfig config) : I
         var items = await FetchAssignedAsync(ct);
         return $"Connexion réussie ✓ — {items.Count} ticket(s) ouvert(s) disponibles.";
     }
+    public virtual bool OffersOnlyAssigned => false;
     public abstract Task<IReadOnlyList<RemoteWorkItem>> FetchAssignedAsync(CancellationToken ct);
     public abstract Task<IReadOnlyList<RemoteWorkItem>> SearchAsync(string text, CancellationToken ct);
     public abstract Task<string> LogTimeAsync(string externalId, TimeEntry entry, CancellationToken ct);
+    public abstract Task DeleteTimeAsync(SentTime sent, CancellationToken ct);
     public abstract Task<RemoteWorkItem> CreateWorkItemAsync(string title, string? description, CancellationToken ct);
+
+    /// <summary>Par défaut : retrait puis nouvel envoi. Surchargé quand l'outil sait modifier un temps en place.</summary>
+    public virtual async Task<string> UpdateTimeAsync(SentTime sent, TimeEntry entry, CancellationToken ct)
+    {
+        await DeleteTimeAsync(sent, ct);
+        return await LogTimeAsync(sent.ExternalId, entry, ct);
+    }
+
+    /// <summary>Exécute une suppression distante en tolérant une ressource déjà absente.</summary>
+    protected static async Task IgnoreNotFoundAsync(Func<Task> delete)
+    {
+        try
+        {
+            await delete();
+        }
+        catch (ConnectorException ex) when (IsStatus(ex, HttpStatusCode.NotFound))
+        {
+        }
+    }
 
     protected abstract AuthenticationHeaderValue Authorization { get; }
 

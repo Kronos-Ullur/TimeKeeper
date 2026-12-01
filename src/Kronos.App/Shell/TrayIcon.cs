@@ -34,6 +34,7 @@ public sealed class TrayIcon : INotifier, IDisposable
         menu.Items.Add(new Forms.ToolStripMenuItem("Ouvrir Kronos", null, (_, _) => OpenRequested?.Invoke(NotificationTarget.Today)) { Font = new Font(menu.Font, System.Drawing.FontStyle.Bold) });
         menu.Items.Add(_stopItem);
         menu.Items.Add("Réunions à imputer", null, (_, _) => OpenRequested?.Invoke(NotificationTarget.Meetings));
+        menu.Items.Add("Sessions IA à imputer", null, (_, _) => OpenRequested?.Invoke(NotificationTarget.AiSessions));
         menu.Items.Add("Synchroniser maintenant", null, (_, _) => SyncRequested?.Invoke());
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("Quitter", null, (_, _) => ExitRequested?.Invoke());

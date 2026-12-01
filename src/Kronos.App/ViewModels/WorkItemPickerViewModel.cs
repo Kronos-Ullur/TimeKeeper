@@ -97,4 +97,12 @@ public sealed partial class WorkItemPickerViewModel(WorkItemService workItems, I
     }
 
     public Task RefreshAsync() => SearchAsync(false);
+
+    /// <summary>Présélectionne un ticket (ou aucun), même s'il ne figure pas dans les résultats affichés.</summary>
+    public async Task SelectAsync(string? key)
+    {
+        var item = key is null ? null : Results.FirstOrDefault(r => r.Key == key) ?? await workItems.GetAsync(key);
+        if (item is not null && Results.All(r => r.Key != item.Key)) Results.Insert(0, item);
+        Selected = item;
+    }
 }

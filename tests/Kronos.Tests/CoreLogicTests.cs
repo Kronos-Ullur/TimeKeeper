@@ -36,6 +36,40 @@ public class DurationParserTests
     [InlineData(60, "1 h")]
     [InlineData(95, "1 h 35")]
     public void Formats(int minutes, string expected) => Assert.Equal(expected, DurationParser.Format(TimeSpan.FromMinutes(minutes)));
+
+    [Theory]
+    [InlineData("30s", 30)]
+    [InlineData("5m30s", 330)]
+    [InlineData("5 min 30 s", 330)]
+    [InlineData("0:05:30", 330)]
+    [InlineData("1h 2m 3s", 3723)]
+    public void Parses_seconds(string input, int expectedSeconds)
+    {
+        Assert.True(DurationParser.TryParse(input, out var d));
+        Assert.Equal(expectedSeconds, d.TotalSeconds);
+    }
+
+    [Fact]
+    public void Zero_is_accepted_only_when_allowed()
+    {
+        Assert.False(DurationParser.TryParse("0", out _));
+        Assert.True(DurationParser.TryParse("0", allowZero: true, out var zero));
+        Assert.Equal(TimeSpan.Zero, zero);
+    }
+
+    [Theory]
+    [InlineData(330, "5 min 30 s", "0:05:30")]
+    [InlineData(30, "30 s", "0:00:30")]
+    [InlineData(3723, "1 h 02 min 03 s", "1:02:03")]
+    [InlineData(5400, "1 h 30", "1:30")]
+    public void Formats_and_edits_seconds_without_loss(int seconds, string display, string edit)
+    {
+        var d = TimeSpan.FromSeconds(seconds);
+        Assert.Equal(display, DurationParser.Format(d));
+        Assert.Equal(edit, DurationParser.ToEditText(d));
+        Assert.True(DurationParser.TryParse(edit, out var back));
+        Assert.Equal(d, back);
+    }
 }
 
 public class AlertEvaluatorTests

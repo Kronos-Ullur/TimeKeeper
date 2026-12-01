@@ -53,8 +53,33 @@
                     <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
                         <TextBlock Text="Ignorer les appels de moins de" VerticalAlignment="Center" />
                         <TextBox Text="{Binding MinMeetingMinutes}" Width="45" Margin="6,0" />
-                        <TextBlock Text="minutes" VerticalAlignment="Center" />
+                        <TextBlock Text="minutes (0 : tous les appels)" VerticalAlignment="Center" />
                     </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,4,0,0"
+                                ToolTip="Temps pour se remettre dans l'activité interrompue, ajouté à chaque réunion imputée (ex. appel de 30 s + 5 min = 5 min 30). Modifiable réunion par réunion.">
+                        <TextBlock Text="Ajouter un temps de reprise de" VerticalAlignment="Center" />
+                        <TextBox Text="{Binding RefocusMinutes}" Width="45" Margin="6,0" />
+                        <TextBlock Text="minutes à chaque réunion (0 : aucun)" VerticalAlignment="Center" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Text="Agents d'IA" FontWeight="SemiBold" />
+                    <TextBlock Text="Le temps de travail des agents est proposé dans « Sessions IA », avec le ticket reconnu à partir de la branche git, puis imputé après validation."
+                               Style="{StaticResource Hint}" Margin="0,2,0,0" TextWrapping="Wrap" />
+                    <CheckBox Content="Suivre le temps des agents d'IA" IsChecked="{Binding AiEnabled}" Margin="0,8,0,0" />
+                    <CheckBox Content="Lire automatiquement l'historique local de Claude Code" IsChecked="{Binding AiClaudeCode}" />
+                    <TextBlock Text="Dossier des projets Claude Code (vide = %USERPROFILE%\.claude\projects)" Style="{StaticResource Label}" />
+                    <TextBox Text="{Binding AiClaudeFolder}" />
+                    <WrapPanel Margin="0,6,0,0">
+                        <TextBlock Text="Une pause de plus de" VerticalAlignment="Center" />
+                        <TextBox Text="{Binding AiIdleGapMinutes}" Width="45" Margin="6,0" />
+                        <TextBlock Text="min entre deux échanges n'est pas comptée ; ignorer les sessions de moins de" VerticalAlignment="Center" />
+                        <TextBox Text="{Binding AiMinimumMinutes}" Width="45" Margin="6,0" />
+                        <TextBlock Text="min" VerticalAlignment="Center" />
+                    </WrapPanel>
                 </StackPanel>
             </Border>
 

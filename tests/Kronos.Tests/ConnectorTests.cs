@@ -17,6 +17,45 @@ public class JiraConnectorTests
 
     private JiraConnector Connector => new(new HttpClient(_handler), _config);
 
+    private static SentTime Sent(string comment = "Correctif") =>
+        new(Guid.NewGuid(), "ABC-1", "10042", new DateOnly(2026, 11, 25), null, TimeSpan.FromHours(1), comment);
+
+    [Fact]
+    public async Task Updates_worklog_in_place()
+    {
+        _handler.Respond(HttpStatusCode.OK, """{"id":"10042"}""");
+
+        var id = await Connector.UpdateTimeAsync(Sent(), Entry(), CancellationToken.None);
+
+        Assert.Equal("10042", id);
+        var (request, body) = _handler.Requests.Single();
+        Assert.Equal(HttpMethod.Put, request.Method);
+        Assert.Equal("https://acme.atlassian.net/rest/api/3/issue/ABC-1/worklog/10042", request.RequestUri!.ToString());
+        Assert.Equal(5400, JsonNode.Parse(body)!["timeSpentSeconds"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task Recreates_worklog_deleted_in_jira()
+    {
+        _handler.Respond(HttpStatusCode.NotFound, """{"errorMessages":["Worklog introuvable"]}""")
+                .Respond(HttpStatusCode.Created, """{"id":"10050"}""");
+
+        Assert.Equal("10050", await Connector.UpdateTimeAsync(Sent(), Entry(), CancellationToken.None));
+        Assert.Equal(HttpMethod.Post, _handler.Requests[1].Request.Method);
+    }
+
+    [Fact]
+    public async Task Deletes_worklog_and_tolerates_already_removed()
+    {
+        _handler.Respond(HttpStatusCode.NoContent, "").Respond(HttpStatusCode.NotFound, "{}");
+
+        await Connector.DeleteTimeAsync(Sent(), CancellationToken.None);
+        await Connector.DeleteTimeAsync(Sent(), CancellationToken.None);
+
+        Assert.All(_handler.Requests, r => Assert.Equal(HttpMethod.Delete, r.Request.Method));
+        Assert.Equal("https://acme.atlassian.net/rest/api/3/issue/ABC-1/worklog/10042", _handler.Requests[0].Request.RequestUri!.ToString());
+    }
+
     private static TimeEntry Entry() => new()
     {
         Date = new DateOnly(2026, 11, 25),
@@ -41,6 +80,30 @@ public class JiraConnectorTests
         Assert.Equal(5400, json["timeSpentSeconds"]!.GetValue<int>());
         Assert.StartsWith("2026-11-25T09:30:00.000", json["started"]!.GetValue<string>());
         Assert.Equal("doc", json["comment"]!["type"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Text_search_is_limited_to_open_tickets_assigned_to_me()
+    {
+        _handler.Respond(HttpStatusCode.OK, """{"issues":[]}""");
+
+        await Connector.SearchAsync("export", CancellationToken.None);
+
+        var url = Uri.UnescapeDataString(_handler.Requests[0].Request.RequestUri!.ToString());
+        Assert.Contains("assignee = currentUser() AND statusCategory != Done AND text ~ \"export\"", url);
+        Assert.True(Connector.OffersOnlyAssigned);
+    }
+
+    [Fact]
+    public async Task Key_search_finds_open_ticket_of_a_colleague_but_not_closed_ones()
+    {
+        _handler.Respond(HttpStatusCode.OK, """{"issues":[]}""");
+
+        await Connector.SearchAsync("abc-12", CancellationToken.None);
+
+        var url = Uri.UnescapeDataString(_handler.Requests[0].Request.RequestUri!.ToString());
+        Assert.Contains("key = \"ABC-12\" AND statusCategory != Done", url);
+        Assert.DoesNotContain("assignee", url);
     }
 
     [Fact]
@@ -107,6 +170,47 @@ public class AzureDevOpsConnectorTests
 
     private AzureDevOpsConnector Connector => new(new HttpClient(_handler), _config);
 
+    private static SentTime Sent() =>
+        new(Guid.NewGuid(), "42", "42@rev7", new DateOnly(2026, 11, 25), null, TimeSpan.FromMinutes(90), "Revue");
+
+    private static double Op(string body, string field) =>
+        JsonNode.Parse(body)!.AsArray().Single(o => o!["path"]!.GetValue<string>().EndsWith(field))!["value"]!.GetValue<double>();
+
+    [Fact]
+    public async Task Correction_applies_only_the_difference()
+    {
+        _handler
+            .Respond(HttpStatusCode.OK, """{"id":42,"fields":{"Microsoft.VSTS.Scheduling.CompletedWork":3.5,"Microsoft.VSTS.Scheduling.RemainingWork":2}}""")
+            .Respond(HttpStatusCode.OK, """{"id":42,"rev":8}""");
+        var entry = new TimeEntry { Date = new DateOnly(2026, 11, 25), Duration = TimeSpan.FromHours(2), Comment = "Revue" };
+
+        var id = await Connector.UpdateTimeAsync(Sent(), entry, CancellationToken.None);
+
+        Assert.Equal("42@rev8", id);
+        var body = _handler.Requests[1].Body;
+        Assert.Equal(4.0, Op(body, "CompletedWork"));
+        Assert.Equal(1.5, Op(body, "RemainingWork"));
+        Assert.Contains("correction", Op2(body));
+    }
+
+    [Fact]
+    public async Task Removal_subtracts_hours_and_gives_back_remaining()
+    {
+        _handler
+            .Respond(HttpStatusCode.OK, """{"id":42,"fields":{"Microsoft.VSTS.Scheduling.CompletedWork":3.5,"Microsoft.VSTS.Scheduling.RemainingWork":0}}""")
+            .Respond(HttpStatusCode.OK, """{"id":42,"rev":9}""");
+
+        await Connector.DeleteTimeAsync(Sent(), CancellationToken.None);
+
+        var body = _handler.Requests[1].Body;
+        Assert.Equal(2.0, Op(body, "CompletedWork"));
+        Assert.Equal(1.5, Op(body, "RemainingWork"));
+        Assert.Contains("annulation", Op2(body));
+    }
+
+    private static string Op2(string body) =>
+        JsonNode.Parse(body)!.AsArray().Single(o => o!["path"]!.GetValue<string>() == "/fields/System.History")!["value"]!.GetValue<string>();
+
     private static TimeEntry Entry() => new() { Date = new DateOnly(2026, 11, 25), Duration = TimeSpan.FromMinutes(90), Comment = "Revue" };
 
     [Fact]
@@ -168,5 +272,64 @@ public class AzureDevOpsConnectorTests
         Assert.Contains("0 ticket", await Connector.TestConnectionAsync(CancellationToken.None));
         var auth = _handler.Requests[0].Request.Headers.Authorization!;
         Assert.Equal(":pat", System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(auth.Parameter!)));
+    }
+}
+
+public class JiraDataCenterConnectorTests
+{
+    private readonly ScriptedHandler _handler = new();
+    private readonly ConnectorConfig _config = new()
+    {
+        Name = "Jira interne", Type = JiraDataCenterDescriptor.TypeId, BaseUrl = "https://jira.acme.local/", Project = "ABC", Secret = "pat-1",
+    };
+
+    private JiraConnector Connector => new(new HttpClient(_handler), _config, JiraEdition.DataCenter);
+
+    [Fact]
+    public async Task Uses_api_v2_bearer_token_and_plain_text_comment()
+    {
+        _handler.Respond(HttpStatusCode.Created, """{"id":"7"}""");
+        var entry = new TimeEntry { Date = new DateOnly(2026, 11, 25), Duration = TimeSpan.FromHours(1), Comment = "Revue" };
+
+        await Connector.LogTimeAsync("ABC-1", entry, CancellationToken.None);
+
+        var (request, body) = _handler.Requests.Single();
+        Assert.Equal("https://jira.acme.local/rest/api/2/issue/ABC-1/worklog", request.RequestUri!.ToString());
+        Assert.Equal(("Bearer", "pat-1"), (request.Headers.Authorization!.Scheme, request.Headers.Authorization.Parameter));
+        Assert.Equal("Revue", JsonNode.Parse(body)!["comment"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Searches_with_v2_endpoint_and_basic_auth_when_user_name_is_given()
+    {
+        _config.UserName = "jdupont";
+        _handler.Respond(HttpStatusCode.OK, """{"issues":[]}""");
+
+        await Connector.FetchAssignedAsync(CancellationToken.None);
+
+        var request = _handler.Requests.Single().Request;
+        Assert.StartsWith("https://jira.acme.local/rest/api/2/search?jql=", request.RequestUri!.ToString());
+        Assert.Equal("Basic", request.Headers.Authorization!.Scheme);
+    }
+
+    [Fact]
+    public async Task Creates_issue_with_plain_text_description()
+    {
+        _handler.Respond(HttpStatusCode.Created, """{"key":"ABC-9"}""");
+
+        var item = await Connector.CreateWorkItemAsync("Réunion", "Point hebdo", CancellationToken.None);
+
+        Assert.Equal("ABC-9", item.ExternalId);
+        var (request, body) = _handler.Requests.Single();
+        Assert.Equal("https://jira.acme.local/rest/api/2/issue", request.RequestUri!.ToString());
+        Assert.Equal("Point hebdo", JsonNode.Parse(body)!["fields"]!["description"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void Descriptor_does_not_require_a_user_name()
+    {
+        var descriptor = new JiraDataCenterDescriptor(new HttpClient(_handler));
+        Assert.Null(descriptor.Validate(_config));
+        Assert.IsType<JiraConnector>(descriptor.Create(_config));
     }
 }

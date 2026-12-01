@@ -26,6 +26,7 @@
     <ProjectReference Include="..\..\src\Kronos.Core\Kronos.Core.csproj" />
     <ProjectReference Include="..\..\src\Kronos.Infrastructure\Kronos.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\Kronos.App\Kronos.App.csproj" />
+    <ProjectReference Include="..\..\src\Kronos.Cli\Kronos.Cli.csproj" />
   </ItemGroup>
 
 </Project>

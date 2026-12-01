@@ -52,7 +52,7 @@ public class ConnectorRegistryTests
     [Fact]
     public void Exposes_built_in_tools_and_creates_matching_connectors()
     {
-        Assert.Equal(["jira", "azure-devops", "kantree", "zoho-projects"], Registry.Descriptors.Select(d => d.Type));
+        Assert.Equal(["jira", "jira-datacenter", "azure-devops", "kantree", "zoho-projects"], Registry.Descriptors.Select(d => d.Type));
         Assert.IsType<KantreeConnector>(Registry.Create(new ConnectorConfig { Type = "KANTREE" }));
     }
 

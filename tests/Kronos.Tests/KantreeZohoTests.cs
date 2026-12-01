@@ -16,6 +16,23 @@ public class KantreeConnectorTests
 
     private KantreeConnector Connector => new(new HttpClient(_handler), _config);
 
+    [Fact]
+    public async Task Correction_adjusts_time_field_by_difference_and_comments()
+    {
+        _config.Options[KantreeConnector.TimeFieldOption] = "Temps passé";
+        _handler
+            .Respond(HttpStatusCode.OK, """{"id":4821,"attributes":[{"name":"Temps passé","value":4}]}""")
+            .Respond(HttpStatusCode.OK, "{}")
+            .Respond(HttpStatusCode.OK, """{"id":9010}""");
+        var sent = new SentTime(Guid.NewGuid(), "4821", "comment:9002", new DateOnly(2026, 11, 25), null, TimeSpan.FromMinutes(90), "Revue");
+
+        var id = await Connector.UpdateTimeAsync(sent, new TimeEntry { Date = new DateOnly(2026, 11, 25), Duration = TimeSpan.FromHours(1) }, CancellationToken.None);
+
+        Assert.Equal("comment:9010", id);
+        Assert.Equal(3.5, JsonNode.Parse(_handler.Requests[1].Body)!["attributes"]!["Temps passé"]!.GetValue<double>());
+        Assert.Contains("correction", JsonNode.Parse(_handler.Requests[2].Body)!["message"]!.GetValue<string>());
+    }
+
     private static TimeEntry Entry() => new() { Date = new DateOnly(2026, 11, 25), Duration = TimeSpan.FromMinutes(90), Comment = "Revue" };
 
     [Fact]
@@ -120,6 +137,37 @@ public sealed class ZohoProjectsConnectorTests
 
     private ScriptedHandler WithToken(string token = "access-1") =>
         _handler.Respond(HttpStatusCode.OK, $$"""{"access_token":"{{token}}","expires_in":3600,"api_domain":"https://www.zohoapis.eu"}""");
+
+    private static SentTime Sent() =>
+        new(Guid.NewGuid(), "1001:2002", "5550", new DateOnly(2026, 11, 5), null, TimeSpan.FromMinutes(95), "Analyse");
+
+    [Fact]
+    public async Task Updates_time_log_in_place()
+    {
+        WithToken().Respond(HttpStatusCode.OK, """{"timelogs":{"tasklogs":[{"id_string":"5550"}]}}""");
+        var entry = new TimeEntry { Date = new DateOnly(2026, 11, 6), Duration = TimeSpan.FromMinutes(30) };
+
+        var id = await Connector.UpdateTimeAsync(Sent(), entry, CancellationToken.None);
+
+        Assert.Equal("5550", id);
+        var (log, body) = _handler.Requests[1];
+        Assert.Equal(HttpMethod.Post, log.Method);
+        Assert.Equal("https://projectsapi.zoho.eu/restapi/portal/647154632/projects/1001/tasks/2002/logs/5550/", log.RequestUri!.ToString());
+        var form = System.Web.HttpUtility.ParseQueryString(body);
+        Assert.Equal(("11-06-2026", "00:30", ""), (form["date"], form["hours"], form["notes"]));
+    }
+
+    [Fact]
+    public async Task Deletes_time_log()
+    {
+        WithToken().Respond(HttpStatusCode.OK, """{"response":"Log deleted"}""");
+
+        await Connector.DeleteTimeAsync(Sent(), CancellationToken.None);
+
+        var log = _handler.Requests[1].Request;
+        Assert.Equal(HttpMethod.Delete, log.Method);
+        Assert.EndsWith("/projects/1001/tasks/2002/logs/5550/", log.RequestUri!.ToString());
+    }
 
     [Fact]
     public void Derives_accounts_host_from_data_center()

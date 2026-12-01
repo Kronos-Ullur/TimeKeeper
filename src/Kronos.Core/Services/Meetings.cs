@@ -75,7 +75,8 @@ public static class TeamsTitleParser
     }
 }
 
-public sealed class MeetingService(IMeetingRepository store, TimeEntryService entries, ICalendarReader? calendar)
+public sealed class MeetingService(
+    IMeetingRepository store, TimeEntryService entries, ICalendarReader? calendar, ISettingsStore? settings = null)
 {
     public event EventHandler? MeetingsChanged;
 
@@ -95,16 +96,29 @@ public sealed class MeetingService(IMeetingRepository store, TimeEntryService en
         return meeting;
     }
 
+    /// <summary>Temps de reprise par défaut (paramètres), appliqué aux réunions qui n'en ont pas encore.</summary>
+    public async Task<TimeSpan> DefaultRefocusAsync() =>
+        settings is null ? TimeSpan.Zero : TimeSpan.FromMinutes(Math.Max(0, (await settings.GetSettingsAsync()).RefocusMinutes));
+
+    /// <summary>Temps de reprise de cette réunion : le sien s'il a été fixé, sinon celui des paramètres.</summary>
+    public async Task<TimeSpan> RefocusOfAsync(DetectedMeeting meeting) => meeting.Refocus ?? await DefaultRefocusAsync();
+
+    /// <summary>Temps imputé : durée de l'appel + temps de reprise, à la seconde près (1 minute au minimum).</summary>
+    public static TimeSpan ImputedDuration(TimeSpan call, TimeSpan refocus)
+    {
+        var total = TimeSpan.FromSeconds(Math.Round(call.TotalSeconds + refocus.TotalSeconds));
+        return total < TimeSpan.FromMinutes(1) ? TimeSpan.FromMinutes(1) : total;
+    }
+
     public async Task<TimeEntry> AssignAsync(DetectedMeeting meeting, WorkItem? workItem)
     {
+        meeting.Refocus = await RefocusOfAsync(meeting);
         var entry = await entries.AddAsync(new TimeEntry
         {
             Date = DateOnly.FromDateTime(meeting.Start),
             Start = meeting.Start,
-            Duration = TimeSpan.FromMinutes(Math.Max(1, Math.Round(meeting.Duration.TotalMinutes))),
-            Comment = string.IsNullOrWhiteSpace(meeting.Participants)
-                ? $"Réunion : {meeting.Title}"
-                : $"Réunion : {meeting.Title} — avec {meeting.Participants}",
+            Duration = ImputedDuration(meeting.Duration, meeting.Refocus.Value),
+            Comment = Comment(meeting),
             Source = EntrySource.Meeting,
             WorkItemLabel = workItem?.Display ?? meeting.Title,
             Project = workItem?.Project ?? "Réunions",
@@ -123,6 +137,63 @@ public sealed class MeetingService(IMeetingRepository store, TimeEntryService en
         await store.SaveMeetingAsync(meeting);
         MeetingsChanged?.Invoke(this, EventArgs.Empty);
     }
+
+    /// <summary>Saisie de temps créée par l'imputation (null si non imputée ou saisie supprimée depuis).</summary>
+    public Task<TimeEntry?> GetEntryAsync(DetectedMeeting meeting) =>
+        meeting.TimeEntryId is { } id ? entries.GetAsync(id) : Task.FromResult<TimeEntry?>(null);
+
+    /// <summary>Corrige le titre et la durée (détection imprécise, réunion terminée en retard…).</summary>
+    /// <param name="refocus">Temps de reprise propre à cette réunion (null : inchangé).</param>
+    public async Task UpdateAsync(DetectedMeeting meeting, string title, TimeSpan duration, TimeSpan? refocus = null)
+    {
+        if (duration <= TimeSpan.Zero) throw new ArgumentException("La durée doit être positive.", nameof(duration));
+        if (refocus < TimeSpan.Zero) throw new ArgumentException("Le temps de reprise ne peut pas être négatif.", nameof(refocus));
+        if (!string.IsNullOrWhiteSpace(title)) meeting.Title = title.Trim();
+        meeting.End = meeting.Start + duration;
+        if (refocus is not null) meeting.Refocus = refocus;
+        await store.SaveMeetingAsync(meeting);
+        MeetingsChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// Change le ticket et/ou la durée d'une réunion déjà imputée. La saisie est corrigée (et la correction
+    /// répercutée dans l'outil distant) ; si elle a été supprimée entre-temps, une nouvelle imputation est faite.
+    /// </summary>
+    public async Task<TimeEntry> ReassignAsync(
+        DetectedMeeting meeting, WorkItem? workItem, string title, TimeSpan duration, TimeSpan? refocus = null)
+    {
+        var entry = await GetEntryAsync(meeting);
+        await UpdateAsync(meeting, title, duration, refocus);
+        if (entry is null) return await AssignAsync(meeting, workItem);
+
+        var imputed = ImputedDuration(duration, await RefocusOfAsync(meeting));
+        var updated = await entries.ModifyAsync(entry.Id, entry.Date, imputed, Comment(meeting), workItem);
+        MeetingsChanged?.Invoke(this, EventArgs.Empty);
+        return updated;
+    }
+
+    /// <summary>Annule l'imputation : la saisie est supprimée (et retirée de l'outil distant), la réunion redevient à imputer.</summary>
+    public async Task UnassignAsync(DetectedMeeting meeting)
+    {
+        if (meeting.TimeEntryId is { } id) await entries.DeleteAsync(id);
+        meeting.TimeEntryId = null;
+        meeting.Status = MeetingStatus.New;
+        await store.SaveMeetingAsync(meeting);
+        MeetingsChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>Remet une réunion ignorée dans la liste à imputer.</summary>
+    public async Task RestoreAsync(DetectedMeeting meeting)
+    {
+        meeting.Status = MeetingStatus.New;
+        await store.SaveMeetingAsync(meeting);
+        MeetingsChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private static string Comment(DetectedMeeting meeting) =>
+        string.IsNullOrWhiteSpace(meeting.Participants)
+            ? $"Réunion : {meeting.Title}"
+            : $"Réunion : {meeting.Title} — avec {meeting.Participants}";
 
     /// <summary>
     /// Intègre l'historique d'appels fiable (Graph) : complète la réunion détectée en direct qui correspond

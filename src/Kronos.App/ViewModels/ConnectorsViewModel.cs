@@ -99,8 +99,11 @@ public sealed partial class ConnectorsViewModel(
         Name = "";
         Enabled = true;
         _existingOptions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        Fields.Clear();
+        // Reconstruction explicite : si le type ne change pas, OnTypeChanged ne serait pas appelé.
+        _loadingSelection = true;
         Type = Types.FirstOrDefault();
+        _loadingSelection = false;
+        BuildFields(Type, _ => null);
         Status = "";
         IsEditing = true;
         Message = "";

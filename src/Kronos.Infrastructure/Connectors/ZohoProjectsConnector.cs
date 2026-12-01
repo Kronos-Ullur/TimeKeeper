@@ -42,7 +42,8 @@ public sealed partial class ZohoProjectsConnector(HttpClient http, ConnectorConf
     public const string AccountsUrlOption = "AccountsUrl";
 
     public const string Scopes =
-        "ZohoProjects.portals.READ,ZohoProjects.projects.READ,ZohoProjects.tasks.READ,ZohoProjects.tasks.CREATE,ZohoProjects.timesheets.CREATE";
+        "ZohoProjects.portals.READ,ZohoProjects.projects.READ,ZohoProjects.tasks.READ,ZohoProjects.tasks.CREATE," +
+        "ZohoProjects.timesheets.CREATE,ZohoProjects.timesheets.UPDATE,ZohoProjects.timesheets.DELETE";
 
     [GeneratedRegex(@"/projects/(?<p>\d+)/tasks/(?<t>\d+)")]
     private static partial Regex TaskLink();
@@ -199,7 +200,46 @@ public sealed partial class ZohoProjectsConnector(HttpClient http, ConnectorConf
     public override async Task<string> LogTimeAsync(string externalId, TimeEntry entry, CancellationToken ct)
     {
         RequirePortal();
+        var json = await CallAsync(HttpMethod.Post, LogsPath(externalId), LogForm(entry), ct);
+        return ReadLogId(json) ?? "";
+    }
+
+    /// <summary>Modifie le log en place (API « Update Task Log »).</summary>
+    public override async Task<string> UpdateTimeAsync(SentTime sent, TimeEntry entry, CancellationToken ct)
+    {
+        RequirePortal();
+        if (string.IsNullOrEmpty(sent.RemoteId)) return await base.UpdateTimeAsync(sent, entry, ct);
+        try
+        {
+            var form = LogForm(entry);
+            if (string.IsNullOrWhiteSpace(entry.Comment) && !string.IsNullOrWhiteSpace(sent.Comment)) form["notes"] = "";
+            var json = await CallAsync(HttpMethod.Post, LogPath(sent), form, ct);
+            return ReadLogId(json) ?? sent.RemoteId;
+        }
+        catch (ConnectorException ex) when (IsStatus(ex, HttpStatusCode.NotFound))
+        {
+            return await LogTimeAsync(sent.ExternalId, entry, ct);
+        }
+    }
+
+    public override Task DeleteTimeAsync(SentTime sent, CancellationToken ct)
+    {
+        RequirePortal();
+        return string.IsNullOrEmpty(sent.RemoteId)
+            ? throw new ConnectorException($"Log Zoho de {sent.ExternalId} sans identifiant : retirez-le à la main dans Zoho.")
+            : IgnoreNotFoundAsync(() => CallAsync(HttpMethod.Delete, LogPath(sent), null, ct));
+    }
+
+    private string LogsPath(string externalId)
+    {
         var (projectId, taskId) = SplitId(externalId);
+        return $"/restapi/portal/{Portal}/projects/{projectId}/tasks/{taskId}/logs/";
+    }
+
+    private string LogPath(SentTime sent) => $"{LogsPath(sent.ExternalId)}{Uri.EscapeDataString(sent.RemoteId)}/";
+
+    private Dictionary<string, string> LogForm(TimeEntry entry)
+    {
         var minutes = (int)Math.Round(entry.Duration.TotalMinutes);
         var form = new Dictionary<string, string>
         {
@@ -208,11 +248,13 @@ public sealed partial class ZohoProjectsConnector(HttpClient http, ConnectorConf
             ["hours"] = $"{minutes / 60:00}:{minutes % 60:00}",
         };
         if (!string.IsNullOrWhiteSpace(entry.Comment)) form["notes"] = entry.Comment;
+        return form;
+    }
 
-        var json = await CallAsync(HttpMethod.Post, $"/restapi/portal/{Portal}/projects/{projectId}/tasks/{taskId}/logs/",
-            form, ct);
+    private static string? ReadLogId(JsonNode? json)
+    {
         var log = (json?["timelogs"]?["tasklogs"] as JsonArray)?.FirstOrDefault();
-        return Str(log?["id_string"]) ?? Str(log?["id"]) ?? "";
+        return Str(log?["id_string"]) ?? Str(log?["id"]);
     }
 
     public override async Task<RemoteWorkItem> CreateWorkItemAsync(string title, string? description, CancellationToken ct)

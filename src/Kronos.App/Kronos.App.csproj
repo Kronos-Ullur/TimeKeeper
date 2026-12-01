@@ -22,6 +22,8 @@
   <ItemGroup>
     <ProjectReference Include="..\Kronos.Core\Kronos.Core.csproj" />
     <ProjectReference Include="..\Kronos.Infrastructure\Kronos.Infrastructure.csproj" />
+    <!-- kronos-cli.exe est livré à côté de Kronos.exe -->
+    <ProjectReference Include="..\Kronos.Cli\Kronos.Cli.csproj" />
   </ItemGroup>
 
   <ItemGroup>

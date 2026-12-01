@@ -33,6 +33,7 @@ public sealed class FakeConnector : IProjectConnector
     public List<(string Id, TimeEntry Entry)> Logged { get; } = [];
     public Func<string, TimeEntry, string>? OnLog { get; set; }
     public List<RemoteWorkItem> Assigned { get; } = [];
+    public bool OffersOnlyAssigned { get; set; }
 
     public Task<string> TestConnectionAsync(CancellationToken ct) => Task.FromResult("ok");
     public Task<IReadOnlyList<RemoteWorkItem>> FetchAssignedAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<RemoteWorkItem>>(Assigned);
@@ -44,6 +45,23 @@ public sealed class FakeConnector : IProjectConnector
         var id = OnLog?.Invoke(externalId, entry) ?? $"wl-{Logged.Count + 1}";
         Logged.Add((externalId, entry));
         return Task.FromResult(id);
+    }
+
+    public List<(SentTime Sent, TimeEntry Entry)> Updated { get; } = [];
+    public List<SentTime> Deleted { get; } = [];
+    public Action<SentTime>? OnDelete { get; set; }
+
+    public Task<string> UpdateTimeAsync(SentTime sent, TimeEntry entry, CancellationToken ct)
+    {
+        Updated.Add((sent, entry));
+        return Task.FromResult(sent.RemoteId);
+    }
+
+    public Task DeleteTimeAsync(SentTime sent, CancellationToken ct)
+    {
+        OnDelete?.Invoke(sent);
+        Deleted.Add(sent);
+        return Task.CompletedTask;
     }
 
     public Task<RemoteWorkItem> CreateWorkItemAsync(string title, string? description, CancellationToken ct) =>

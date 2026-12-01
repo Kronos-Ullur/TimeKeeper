@@ -14,7 +14,7 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly SyncService _sync;
 
     public MainViewModel(ITimeEntryRepository store, IConnectorRepository connectorStore, SyncService sync, IUiDispatcher ui,
-        TodayViewModel today, HistoryViewModel history, MeetingsViewModel meetings, ConnectorsViewModel connectors,
+        TodayViewModel today, HistoryViewModel history, MeetingsViewModel meetings, AiSessionsViewModel aiSessions, ConnectorsViewModel connectors,
         MicrosoftGraphViewModel microsoft365, SettingsViewModel settings)
     {
         _store = store;
@@ -23,6 +23,7 @@ public sealed partial class MainViewModel : ObservableObject
         Today = today;
         History = history;
         Meetings = meetings;
+        AiSessions = aiSessions;
         Connectors = connectors;
         Microsoft365 = microsoft365;
         Settings = settings;
@@ -31,12 +32,14 @@ public sealed partial class MainViewModel : ObservableObject
         {
             await Today.Picker.LoadAsync();
             await Meetings.Picker.LoadAsync();
+            await AiSessions.Picker.LoadAsync();
         };
     }
 
     public TodayViewModel Today { get; }
     public HistoryViewModel History { get; }
     public MeetingsViewModel Meetings { get; }
+    public AiSessionsViewModel AiSessions { get; }
     public ConnectorsViewModel Connectors { get; }
     public MicrosoftGraphViewModel Microsoft365 { get; }
     public SettingsViewModel Settings { get; }
@@ -49,9 +52,11 @@ public sealed partial class MainViewModel : ObservableObject
     {
         await Today.Picker.LoadAsync();
         await Meetings.Picker.LoadAsync();
+        await AiSessions.Picker.LoadAsync();
         await Today.LoadAsync();
         await History.LoadAsync();
         await Meetings.LoadAsync();
+        await AiSessions.LoadAsync();
         await Connectors.LoadAsync();
         await Microsoft365.LoadAsync();
         await Settings.LoadAsync();
@@ -89,6 +94,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         NotificationTarget.History => 1,
         NotificationTarget.Meetings => 2,
+        NotificationTarget.AiSessions => 3,
         _ => 0,
     };
 }

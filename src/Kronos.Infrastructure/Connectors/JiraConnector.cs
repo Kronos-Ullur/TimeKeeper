@@ -7,15 +7,31 @@ using Kronos.Core.Models;
 
 namespace Kronos.Infrastructure.Connectors;
 
-/// <summary>Jira Cloud (API REST v3), authentification e-mail + jeton d'API.</summary>
-public sealed partial class JiraConnector(HttpClient http, ConnectorConfig config) : ConnectorBase(http, config)
+public enum JiraEdition
+{
+    /// <summary>Jira Cloud : API v3, e-mail + jeton d'API, texte au format ADF.</summary>
+    Cloud,
+    /// <summary>Jira Server / Data Center : API v2, Personal Access Token (Bearer) ou identifiant + mot de passe, texte brut.</summary>
+    DataCenter,
+}
+
+/// <summary>Jira Cloud (API REST v3) ou Jira Server / Data Center (API REST v2).</summary>
+public sealed partial class JiraConnector(HttpClient http, ConnectorConfig config, JiraEdition edition = JiraEdition.Cloud)
+    : ConnectorBase(http, config)
 {
     private const string Fields = "summary,status,project";
+
+    private bool IsCloud => edition == JiraEdition.Cloud;
+    private string Api => $"{BaseUrl}/rest/api/{(IsCloud ? 3 : 2)}";
 
     [GeneratedRegex(@"^[A-Za-z][A-Za-z0-9_]+-\d+$")]
     private static partial Regex IssueKey();
 
-    protected override AuthenticationHeaderValue Authorization => Basic(Config.UserName, Config.Secret);
+    /// <summary>Data Center : sans identifiant, le secret est un Personal Access Token envoyé en Bearer.</summary>
+    protected override AuthenticationHeaderValue Authorization =>
+        IsCloud || !string.IsNullOrWhiteSpace(Config.UserName)
+            ? Basic(Config.UserName.Trim(), Config.Secret)
+            : new AuthenticationHeaderValue("Bearer", Config.Secret.Trim());
 
     private string ProjectClause
     {
@@ -27,22 +43,33 @@ public sealed partial class JiraConnector(HttpClient http, ConnectorConfig confi
     }
 
     protected override async Task CheckAccessAsync(CancellationToken ct) =>
-        await SendAsync(HttpMethod.Get, $"{BaseUrl}/rest/api/3/myself", null, ct);
+        await SendAsync(HttpMethod.Get, $"{Api}/myself", null, ct);
+
+    /// <summary>Tickets proposés : affectés à l'utilisateur et non terminés (catégorie de statut « Terminé » : Closed, Done, Resolved…).</summary>
+    private const string OpenAndMine = "assignee = currentUser() AND statusCategory != Done";
+
+    /// <summary>Seuls les tickets ouverts et affectés sont proposés : le cache est aligné sur cette liste.</summary>
+    public override bool OffersOnlyAssigned => true;
 
     public override Task<IReadOnlyList<RemoteWorkItem>> FetchAssignedAsync(CancellationToken ct) =>
-        SearchJqlAsync($"assignee = currentUser() AND statusCategory != Done{ProjectClause} ORDER BY updated DESC", 50, ct);
+        SearchJqlAsync($"{OpenAndMine}{ProjectClause} ORDER BY updated DESC", 100, ct);
 
+    /// <summary>
+    /// Recherche limitée aux tickets ouverts et affectés. Une clé exacte (ABC-123) trouve aussi le ticket ouvert
+    /// d'un collègue, pour imputer ponctuellement dessus.
+    /// </summary>
     public override Task<IReadOnlyList<RemoteWorkItem>> SearchAsync(string text, CancellationToken ct)
     {
         var jql = IssueKey().IsMatch(text)
-            ? $"key = {Quote(text.ToUpperInvariant())}"
-            : $"text ~ {Quote(text)}{ProjectClause} ORDER BY updated DESC";
+            ? $"key = {Quote(text.ToUpperInvariant())} AND statusCategory != Done"
+            : $"{OpenAndMine} AND text ~ {Quote(text)}{ProjectClause} ORDER BY updated DESC";
         return SearchJqlAsync(jql, 20, ct);
     }
 
     private async Task<IReadOnlyList<RemoteWorkItem>> SearchJqlAsync(string jql, int max, CancellationToken ct)
     {
-        var url = $"{BaseUrl}/rest/api/3/search/jql?jql={Uri.EscapeDataString(jql)}&fields={Fields}&maxResults={max}";
+        var search = IsCloud ? "search/jql" : "search";
+        var url = $"{Api}/{search}?jql={Uri.EscapeDataString(jql)}&fields={Fields}&maxResults={max}";
         JsonNode? json;
         try
         {
@@ -57,17 +84,47 @@ public sealed partial class JiraConnector(HttpClient http, ConnectorConfig confi
 
     public override async Task<string> LogTimeAsync(string externalId, TimeEntry entry, CancellationToken ct)
     {
+        var json = await SendAsync(HttpMethod.Post,
+            $"{Api}/issue/{Uri.EscapeDataString(externalId)}/worklog", Json(WorklogBody(entry)), ct);
+        return json?["id"]?.GetValue<string>() ?? "";
+    }
+
+    /// <summary>Modifie le worklog en place (l'estimation restante est ajustée par Jira).</summary>
+    public override async Task<string> UpdateTimeAsync(SentTime sent, TimeEntry entry, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(sent.RemoteId)) return await base.UpdateTimeAsync(sent, entry, ct);
+        try
+        {
+            var json = await SendAsync(HttpMethod.Put, WorklogUrl(sent), Json(WorklogBody(entry, sent.Comment)), ct);
+            return Str(json?["id"]) ?? sent.RemoteId;
+        }
+        catch (ConnectorException ex) when (IsStatus(ex, System.Net.HttpStatusCode.NotFound))
+        {
+            // Worklog supprimé à la main dans Jira : on le recrée.
+            return await LogTimeAsync(sent.ExternalId, entry, ct);
+        }
+    }
+
+    public override Task DeleteTimeAsync(SentTime sent, CancellationToken ct) =>
+        string.IsNullOrEmpty(sent.RemoteId)
+            ? throw new ConnectorException($"Worklog Jira de {sent.ExternalId} sans identifiant : retirez-le à la main dans Jira.")
+            : IgnoreNotFoundAsync(() => SendAsync(HttpMethod.Delete, WorklogUrl(sent), null, ct));
+
+    private string WorklogUrl(SentTime sent) =>
+        $"{Api}/issue/{Uri.EscapeDataString(sent.ExternalId)}/worklog/{Uri.EscapeDataString(sent.RemoteId)}";
+
+    private Dictionary<string, object> WorklogBody(TimeEntry entry, string? previousComment = null)
+    {
         var started = entry.Start ?? entry.Date.ToDateTime(new TimeOnly(9, 0));
         var body = new Dictionary<string, object>
         {
             ["started"] = FormatJiraDate(started),
             ["timeSpentSeconds"] = Math.Max(60, (int)entry.Duration.TotalSeconds),
         };
-        if (!string.IsNullOrWhiteSpace(entry.Comment)) body["comment"] = Adf(entry.Comment);
-
-        var json = await SendAsync(HttpMethod.Post,
-            $"{BaseUrl}/rest/api/3/issue/{Uri.EscapeDataString(externalId)}/worklog", Json(body), ct);
-        return json?["id"]?.GetValue<string>() ?? "";
+        // Un commentaire vidé doit être effacé côté Jira, pas simplement omis.
+        if (!string.IsNullOrWhiteSpace(entry.Comment) || !string.IsNullOrWhiteSpace(previousComment))
+            body["comment"] = Text(entry.Comment);
+        return body;
     }
 
     public override async Task<RemoteWorkItem> CreateWorkItemAsync(string title, string? description, CancellationToken ct)
@@ -81,9 +138,9 @@ public sealed partial class JiraConnector(HttpClient http, ConnectorConfig confi
             ["summary"] = title,
             ["issuetype"] = new { name = Config.DefaultWorkItemType },
         };
-        if (!string.IsNullOrWhiteSpace(description)) fields["description"] = Adf(description);
+        if (!string.IsNullOrWhiteSpace(description)) fields["description"] = Text(description);
 
-        var json = await SendAsync(HttpMethod.Post, $"{BaseUrl}/rest/api/3/issue", Json(new { fields }), ct);
+        var json = await SendAsync(HttpMethod.Post, $"{Api}/issue", Json(new { fields }), ct);
         var key = json?["key"]?.GetValue<string>() ?? throw new ConnectorException("Réponse Jira sans clé de ticket.");
         return new RemoteWorkItem(key, title, project, "", $"{BaseUrl}/browse/{key}");
     }
@@ -108,6 +165,9 @@ public sealed partial class JiraConnector(HttpClient http, ConnectorConfig confi
         offset = offset.Duration();
         return local.ToString("yyyy-MM-dd'T'HH:mm:ss.fff", CultureInfo.InvariantCulture) + $"{sign}{offset.Hours:00}{offset.Minutes:00}";
     }
+
+    /// <summary>Cloud attend l'Atlassian Document Format ; Server / Data Center, du texte brut.</summary>
+    private object Text(string text) => IsCloud ? Adf(text) : text;
 
     /// <summary>Texte brut → Atlassian Document Format.</summary>
     private static object Adf(string text) => new

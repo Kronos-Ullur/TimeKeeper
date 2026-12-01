@@ -20,6 +20,7 @@ public sealed class ConnectorRegistry(IEnumerable<IConnectorDescriptor> descript
     public static IReadOnlyList<IConnectorDescriptor> BuiltIn(HttpClient http) =>
     [
         new JiraDescriptor(http),
+        new JiraDataCenterDescriptor(http),
         new AzureDevOpsDescriptor(http),
         new KantreeDescriptor(http),
         new ZohoProjectsDescriptor(http, new ZohoTokenCache()),
@@ -80,6 +81,28 @@ public sealed class JiraDescriptor(HttpClient http) : ConnectorDescriptorBase
     ];
 
     public override IProjectConnector Create(ConnectorConfig config) => new JiraConnector(http, config);
+}
+
+public sealed class JiraDataCenterDescriptor(HttpClient http) : ConnectorDescriptorBase
+{
+    public const string TypeId = "jira-datacenter";
+    public override string Type => TypeId;
+    public override string DisplayName => "Jira Server / Data Center (interne)";
+    public override string Help =>
+        "Pour un Jira hébergé par l'entreprise. Jeton : avatar → Profil → Personal Access Tokens → Créer un jeton " +
+        "(laissez l'identifiant vide). Si les jetons ne sont pas activés, indiquez votre identifiant et votre mot de passe. " +
+        "Le temps est envoyé en worklog sur le ticket.";
+
+    public override IReadOnlyList<ConnectorField> Fields { get; } =
+    [
+        new(ConnectorConfig.BaseUrlKey, "URL du Jira", Required: true, Hint: "https://jira.mon-entreprise.com"),
+        new(ConnectorConfig.SecretKey, "Personal Access Token (ou mot de passe)", ConnectorFieldKind.Secret, Required: true),
+        new(ConnectorConfig.UserNameKey, "Identifiant", Hint: "Vide avec un Personal Access Token ; requis avec un mot de passe"),
+        new(ConnectorConfig.ProjectKey, "Clé(s) de projet, séparées par des virgules", Hint: "Vide = tous les projets"),
+        WorkItemTypeField,
+    ];
+
+    public override IProjectConnector Create(ConnectorConfig config) => new JiraConnector(http, config, JiraEdition.DataCenter);
 }
 
 public sealed class AzureDevOpsDescriptor(HttpClient http) : ConnectorDescriptorBase

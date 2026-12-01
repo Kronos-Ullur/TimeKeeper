@@ -480,3 +480,6 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+
+# Documents personnels (courriers, demandes d'accès)
+docs/Demande-acces-Microsoft-Graph-Kronos.docx

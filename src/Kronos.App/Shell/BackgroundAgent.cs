@@ -18,6 +18,8 @@ public sealed class BackgroundAgent : IDisposable
     private static readonly TimeSpan RefreshInterval = TimeSpan.FromMinutes(30);
     private static readonly TimeSpan CallHistoryInterval = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan CallHistoryFirstLookback = TimeSpan.FromDays(3);
+    private static readonly TimeSpan AiScanInterval = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan AiLookback = TimeSpan.FromDays(7);
 
     private readonly ISettingsStore _settings;
     private readonly IRuntimeStateStore _runtime;
@@ -32,6 +34,9 @@ public sealed class BackgroundAgent : IDisposable
     private readonly IDetectionModeProvider _mode;
     private readonly ICallHistorySource _history;
     private readonly MeetingService _meetings;
+    private readonly AiSessionService _ai;
+    private readonly IAiActivitySource _aiSource;
+    private readonly IAiSessionRepository _aiStore;
     private readonly INotifier _notifier;
     private readonly IClock _clock;
     private readonly MainViewModel _vm;
@@ -48,11 +53,14 @@ public sealed class BackgroundAgent : IDisposable
     private bool _graphSessionWarned;
     private DateTime? _lockedAt;
     private RunningTimer? _pausedForCall;
+    private DateTime _lastAiScan = DateTime.MinValue;
+    private HashSet<Guid>? _aiNotified;
 
     public BackgroundAgent(ISettingsStore settings, IRuntimeStateStore runtime, ITimeEntryRepository entryStore,
         IWorkItemRepository workItems, IAlertLog alerts, TimerService timer, SyncService sync, TimeEntryService entries,
         MeetingTracker tracker, IMeetingDetector detector, IDetectionModeProvider mode, ICallHistorySource history,
-        MeetingService meetings, INotifier notifier, IClock clock, MainViewModel vm, IUiDispatcher ui)
+        MeetingService meetings, AiSessionService ai, IAiActivitySource aiSource, IAiSessionRepository aiStore,
+        INotifier notifier, IClock clock, MainViewModel vm, IUiDispatcher ui)
     {
         _settings = settings;
         _runtime = runtime;
@@ -67,6 +75,9 @@ public sealed class BackgroundAgent : IDisposable
         _detector = detector;
         _history = history;
         _meetings = meetings;
+        _ai = ai;
+        _aiSource = aiSource;
+        _aiStore = aiStore;
         _notifier = notifier;
         _clock = clock;
         _vm = vm;
@@ -117,6 +128,12 @@ public sealed class BackgroundAgent : IDisposable
             {
                 _lastCallHistory = now;
                 await SyncCallHistoryAsync();
+            }
+
+            if (settings.Ai.Enabled && now - _lastAiScan >= AiScanInterval)
+            {
+                _lastAiScan = now;
+                await ScanAiSessionsAsync(settings.Ai, now);
             }
 
             if (now - _lastRefresh >= RefreshInterval)
@@ -206,6 +223,39 @@ public sealed class BackgroundAgent : IDisposable
         {
             // Hors ligne / permission refusée : le mode dégradé couvre la détection, on réessaiera.
         }
+    }
+
+    /// <summary>
+    /// Agents d'IA : lit l'historique de Claude Code et signale les sessions terminées à imputer,
+    /// y compris celles déclarées par kronos-cli depuis un autre processus.
+    /// </summary>
+    private async Task ScanAiSessionsAsync(AiTrackingSettings settings, DateTime now)
+    {
+        if (settings.ClaudeCode)
+        {
+            var batch = await _aiSource.ReadNewAsync(settings, now - AiLookback, CancellationToken.None);
+            await _ai.IngestAsync(batch, settings);
+            _aiSource.Commit();
+        }
+
+        var today = DateOnly.FromDateTime(now);
+        var ready = (await _aiStore.GetAiSessionsAsync(today.AddDays(-30), today)).Where(s => _ai.IsReady(s, settings)).ToList();
+        if (ready.Count != _vm.AiSessions.PendingCount) await _vm.AiSessions.LoadAsync();
+
+        if (_aiNotified is null)
+        {
+            _aiNotified = ready.Select(s => s.Id).ToHashSet(); // au démarrage : pas de rafale de notifications
+            return;
+        }
+        var fresh = ready.Where(s => _aiNotified.Add(s.Id)).ToList();
+        if (fresh.Count == 0) return;
+
+        var total = TimeSpan.FromTicks(fresh.Sum(s => s.Active.Ticks));
+        _notifier.Notify("Session IA terminée — à imputer",
+            fresh.Count == 1
+                ? $"{fresh[0].Tool} : {DurationParser.Format(total)} — {AiSessionService.DefaultComment(fresh[0])}. Cliquez pour valider le ticket."
+                : $"{fresh.Count} sessions d'agents d'IA ({DurationParser.Format(total)}). Cliquez pour valider les tickets.",
+            NotificationTarget.AiSessions);
     }
 
     /// <summary>À appeler après un changement de configuration Microsoft 365.</summary>

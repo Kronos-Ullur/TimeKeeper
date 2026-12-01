@@ -19,13 +19,16 @@ Option `--background` : démarrage sans fenêtre (utilisée par « Lancer à l'o
 
 | Besoin | Mise en œuvre |
 |---|---|
-| Saisie unifiée | Recherche de tickets dans le cache local + Jira / Azure DevOps, chronomètre ou durée libre (`1h30`, `45m`, `1.5`, `2:15`) |
+| Saisie unifiée | Recherche de tickets dans le cache local + Jira / Azure DevOps, chronomètre ou durée libre (`1h30`, `45m`, `1.5`, `2:15`, ou à la seconde `5m30s`, `0:05:30`) |
 | Mode autonome | Sans connecteur, tickets locaux `LOC-n` ; saisie possible sans ticket |
 | Hors ligne | SQLite local = source de vérité ; saisies `En attente` renvoyées automatiquement au retour du réseau ; tickets assignés mis en cache |
+| Correction | Durée, date, ticket et commentaire modifiables (✎ ou double-clic), même après envoi : la correction ou la suppression est répercutée dans l'outil (voir *Connecteurs*) |
+| Traçabilité | Historique de chaque saisie (création, modifications avec valeurs avant / après, envois, corrections et retraits distants, échecs), conservé même après suppression |
 | Visualisation | Onglet Historique : par jour (jours ouvrés vides en rouge), projet, ticket, origine ; export CSV |
 | Alertes | Veille sans saisie, journée sous X h, semaine en retard au prorata — une fois par jour max |
 | Tâche de fond | Icône système, rappels « toujours sur cette tâche ? », détection de verrouillage de session, arrêt du chronomètre à l'extinction |
-| Teams | Microsoft Graph (présence, calendrier, historique d'appels) avec bascule automatique en mode dégradé (micro) ; pause/reprise du chronomètre, imputation ou création de ticket depuis la réunion |
+| Teams | Microsoft Graph (présence, calendrier, historique d'appels) avec bascule automatique en mode dégradé (micro) ; pause/reprise du chronomètre, imputation ou création de ticket depuis la réunion ; **temps de reprise** paramétrable (5 min par défaut) ajouté à chaque réunion imputée — appel de 30 s → 5 min 30 imputées — ajustable réunion par réunion |
+| Agents d'IA | Temps de Claude Code lu automatiquement, autres agents via `kronos-cli` ; ticket reconnu depuis la branche git, imputé après validation |
 
 ## Microsoft Teams : Microsoft Graph, avec mode dégradé
 
@@ -61,6 +64,11 @@ Si le tenant interdit le consentement utilisateur, un administrateur peut accord
 ## Connecteurs
 
 - **Jira Cloud** : e-mail + jeton d'API ; le temps est envoyé en *worklog*.
+- **Jira Server / Data Center** (Jira interne) : API v2, *Personal Access Token* (identifiant laissé vide) ou identifiant + mot de passe ; le temps est envoyé en *worklog*. Les appels passent par le proxy système.
+- **Tickets Jira proposés** (Cloud et Data Center) : seuls les tickets **affectés à l'utilisateur et non terminés** (catégorie de statut
+  « Terminé » : Closed, Done, Resolved…) sont proposés, y compris dans la recherche par texte. Une clé exacte (`ABC-123`)
+  trouve aussi le ticket ouvert d'un collègue. À chaque rafraîchissement, les tickets clos ou réaffectés cessent d'être
+  proposés (ils restent connus pour corriger les saisies existantes).
 - **Azure DevOps** : PAT (Work Items Read & Write) ; ajout au champ *Completed Work* (déduit de *Remaining Work*)
   + commentaire dans l'historique. Si le processus n'a pas ces champs, seul le commentaire est ajouté.
 - **Kantree** : clé d'API personnelle ; espaces indiqués par leur ID. L'API publique n'a pas de saisie de temps :
@@ -68,16 +76,53 @@ Si le tenant interdit le consentement utilisateur, un administrateur peut accord
   indiquez un (ex. « Temps passé »). Les cartes non terminées des espaces sont proposées (pas de filtre « assignées à moi »
   documenté dans l'API).
 - **Zoho Projects** : OAuth « Self Client » (console API Zoho du bon centre de données) — Client ID, Client Secret et
-  un code généré avec les scopes `ZohoProjects.portals.READ, projects.READ, tasks.READ, tasks.CREATE, timesheets.CREATE`,
+  un code généré avec les scopes `ZohoProjects.portals.READ, projects.READ, tasks.READ, tasks.CREATE, timesheets.CREATE, timesheets.UPDATE, timesheets.DELETE`,
   échangé par Kronos contre un jeton de rafraîchissement chiffré. Tâches « Mes tâches » du portail ; le temps est
   enregistré en *time log* (`hh:mm`, facturable ou non).
 
 Les jetons sont chiffrés avec DPAPI (compte Windows courant).
 
+**Correction d'un temps déjà envoyé** : Kronos garde ce qu'il a envoyé et, à la synchronisation suivante, aligne
+l'outil sur la saisie corrigée.
+
+| Outil | Correction (même ticket) | Changement de ticket / suppression |
+|---|---|---|
+| Jira | Worklog modifié en place (recréé s'il a été supprimé à la main) | Worklog supprimé, puis créé sur le nouveau ticket |
+| Zoho Projects | Time log modifié en place | Time log supprimé, puis créé sur la nouvelle tâche |
+| Azure DevOps | *Completed Work* / *Remaining Work* corrigés de la différence + commentaire de correction | Heures retirées (rendues au reste à faire) + commentaire d'annulation |
+| Kantree | Champ de temps corrigé de la différence + commentaire de correction | Heures retirées du champ + commentaire d'annulation |
+
+Une saisie supprimée après envoi reste en attente (masquée) jusqu'à son retrait effectif dans l'outil.
+Pour Zoho, un connecteur enregistré avant cette version doit être réenregistré avec un nouveau code incluant les scopes
+`timesheets.UPDATE` et `timesheets.DELETE`.
+
 **Ajouter un outil** : écrire un connecteur (`IProjectConnector`, en général en héritant de `ConnectorBase`) et son
 descripteur (`IConnectorDescriptor` : libellés, champs de configuration, validation, préparation OAuth éventuelle),
 puis l'ajouter à `ConnectorRegistry.BuiltIn`. L'écran Connecteurs se construit à partir des champs du descripteur :
 ni le cœur ni l'interface ne changent.
+
+## Agents d'IA : temps imputé sur les tickets
+
+Le temps de travail des agents d'IA arrive dans l'onglet **Sessions IA**, avec le ticket reconnu à partir de la
+branche git (`feature/ABC-123-…`, `users/x/4512-…`, `AB#77`). Après validation, il est imputé comme une saisie normale
+(worklog envoyé à l'outil) ; « Imputer toutes les sessions reconnues » valide en une fois celles dont le ticket est trouvé.
+
+- **Claude Code** : lecture automatique de l'historique local (`%USERPROFILE%\.claude\projects`, ou `CLAUDE_CONFIG_DIR`),
+  sans rien installer. Le temps actif est la somme des écarts entre deux échanges ; une pause plus longue que le seuil
+  (5 min par défaut) n'est pas comptée. Les sessions sont découpées par jour et par branche.
+- **GitHub Copilot, autres agents, scripts** : la commande `kronos-cli`, livrée à côté de `Kronos.exe`, déclare le temps
+  (même base locale ; l'application n'a pas besoin d'être ouverte) :
+
+  ```
+  kronos-cli ai log --tool "GitHub Copilot" --duration 40m --summary "Refonte du formulaire de connexion"
+  kronos-cli ai log --start 14:00 --end 15:30 --ticket ABC-123
+  ```
+
+  Sans `--ticket`, la référence est déduite de la branche du dossier courant. Avec `--session <id>`, une nouvelle
+  déclaration met à jour la précédente (utile pour un hook appelé plusieurs fois).
+
+Le temps des agents s'ajoute au vôtre : s'ils travaillent pendant que votre chronomètre tourne sur le même ticket,
+les deux sont imputés.
 
 ## Architecture
 

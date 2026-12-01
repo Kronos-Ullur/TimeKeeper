@@ -5,6 +5,8 @@ public enum EntrySource
     Manual = 0,
     Timer = 1,
     Meeting = 2,
+    /// <summary>Temps de travail d'un agent d'IA (Claude Code, Copilot…).</summary>
+    Ai = 3,
 }
 
 public enum SyncStatus
@@ -159,7 +161,56 @@ public sealed class TimeEntry
     public string? SyncError { get; set; }
     public DateTime UpdatedAt { get; set; }
 
+    /// <summary>Ce qui est actuellement enregistré dans l'outil distant (null : rien n'y a été envoyé).</summary>
+    public SentTime? Sent { get; set; }
+
+    /// <summary>Supprimée par l'utilisateur, en attente de retrait dans l'outil distant.</summary>
+    public bool IsDeleted { get; set; }
+
     public string? ExternalId => WorkItemKey is null ? null : WorkItemKey[(WorkItemKey.IndexOf(':') + 1)..];
+
+    /// <summary>Le temps doit-il figurer dans un outil distant ?</summary>
+    public bool BelongsRemote => !IsDeleted && WorkItemKey is not null && ConnectorId != ConnectorConfig.LocalId;
+
+    /// <summary>L'outil distant reflète-t-il exactement cette saisie ?</summary>
+    public bool MatchesSent => BelongsRemote ? Sent is { } s && s.Matches(this) : Sent is null;
+}
+
+/// <summary>Instantané d'un temps tel qu'il a été envoyé : sert à le corriger ou le retirer ensuite.</summary>
+public sealed record SentTime(
+    Guid ConnectorId, string ExternalId, string RemoteId, DateOnly Date, DateTime? Start, TimeSpan Duration, string Comment)
+{
+    public static SentTime Of(TimeEntry e, string remoteId) =>
+        new(e.ConnectorId, e.ExternalId!, remoteId, e.Date, e.Start, e.Duration, e.Comment);
+
+    public bool SameTicket(TimeEntry e) => ConnectorId == e.ConnectorId && ExternalId == e.ExternalId;
+
+    public bool Matches(TimeEntry e) =>
+        SameTicket(e) && Date == e.Date && Start == e.Start && Duration == e.Duration && Comment == e.Comment;
+}
+
+public enum EntryChangeKind
+{
+    Created = 0,
+    Modified = 1,
+    Deleted = 2,
+    /// <summary>Temps envoyé à l'outil distant.</summary>
+    Sent = 3,
+    /// <summary>Temps corrigé dans l'outil distant.</summary>
+    RemoteUpdated = 4,
+    /// <summary>Temps retiré de l'outil distant.</summary>
+    RemoteDeleted = 5,
+    SyncFailed = 6,
+}
+
+/// <summary>Ligne de l'historique d'une saisie (conservée même après sa suppression).</summary>
+public sealed class EntryChange
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid EntryId { get; set; }
+    public DateTime At { get; set; }
+    public EntryChangeKind Kind { get; set; }
+    public string Description { get; set; } = "";
 }
 
 public sealed class DetectedMeeting
@@ -175,6 +226,12 @@ public sealed class DetectedMeeting
     /// <summary>Identifiant de l'appel dans Teams (Graph) : évite les doublons.</summary>
     public string? ExternalId { get; set; }
     public MeetingSource Source { get; set; }
+
+    /// <summary>
+    /// Temps de reprise (déconcentration) ajouté à l'appel lors de l'imputation : le temps de se remettre dans
+    /// l'activité interrompue. Null tant que la réunion n'est pas imputée (le paramètre par défaut s'applique).
+    /// </summary>
+    public TimeSpan? Refocus { get; set; }
 
     public TimeSpan Duration => End - Start;
 }
@@ -226,6 +283,12 @@ public sealed class KronosSettings
     public bool TeamsDetectionEnabled { get; set; } = true;
     public int MinMeetingMinutes { get; set; } = 5;
 
+    /// <summary>
+    /// Temps de reprise ajouté à chaque réunion imputée : interrompu par un appel de 30 s, il faut ~5 min pour se
+    /// remettre dans son activité, d'où 5 min 30 imputées. 0 pour désactiver.
+    /// </summary>
+    public int RefocusMinutes { get; set; } = 5;
+
     /// <summary>Met le chronomètre en pause pendant un appel Teams (évite le double comptage) et le relance après.</summary>
     public bool PauseTimerDuringCalls { get; set; } = true;
 
@@ -242,6 +305,8 @@ public sealed class KronosSettings
     ];
 
     public GraphSettings Graph { get; set; } = new();
+
+    public AiTrackingSettings Ai { get; set; } = new();
 
     public bool IsWorkingDay(DateOnly date) => WorkingDays.Contains(date.DayOfWeek);
 }

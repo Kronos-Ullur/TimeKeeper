@@ -26,14 +26,18 @@ public static class Converters
 }
 
 /// <summary>PasswordBox ne se lie pas nativement : propriété attachée pour la liaison bidirectionnelle.</summary>
+/// <remarks>
+/// La valeur par défaut est null (et non "") : sinon une liaison initiale sur une chaîne vide ne déclenche pas
+/// OnPasswordChanged, l'abonnement à PasswordChanged n'a jamais lieu et la saisie n'atteint pas le ViewModel.
+/// </remarks>
 public static class PasswordBinding
 {
     public static readonly DependencyProperty PasswordProperty = DependencyProperty.RegisterAttached(
         "Password", typeof(string), typeof(PasswordBinding),
-        new FrameworkPropertyMetadata("", FrameworkPropertyMetadataOptions.BindsTwoWayByDefault, OnPasswordChanged));
+        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.BindsTwoWayByDefault, OnPasswordChanged));
 
-    public static string GetPassword(DependencyObject d) => (string)d.GetValue(PasswordProperty);
-    public static void SetPassword(DependencyObject d, string value) => d.SetValue(PasswordProperty, value);
+    public static string? GetPassword(DependencyObject d) => (string?)d.GetValue(PasswordProperty);
+    public static void SetPassword(DependencyObject d, string? value) => d.SetValue(PasswordProperty, value);
 
     private static void OnPasswordChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {

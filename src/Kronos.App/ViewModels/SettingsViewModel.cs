@@ -45,8 +45,14 @@ public sealed partial class SettingsViewModel(ISettingsStore store, IStartupRegi
     [ObservableProperty] private bool _teamsDetectionEnabled;
     [ObservableProperty] private bool _pauseTimerDuringCalls;
     [ObservableProperty] private string _minMeetingMinutes = "";
+    [ObservableProperty] private string _refocusMinutes = "";
     [ObservableProperty] private string _idleWarningMinutes = "";
     [ObservableProperty] private bool _startWithWindows;
+    [ObservableProperty] private bool _aiEnabled;
+    [ObservableProperty] private bool _aiClaudeCode;
+    [ObservableProperty] private string _aiClaudeFolder = "";
+    [ObservableProperty] private string _aiIdleGapMinutes = "";
+    [ObservableProperty] private string _aiMinimumMinutes = "";
     [ObservableProperty] private string _message = "";
 
     public string DataFolder => paths.DataFolder;
@@ -61,8 +67,14 @@ public sealed partial class SettingsViewModel(ISettingsStore store, IStartupRegi
         TeamsDetectionEnabled = s.TeamsDetectionEnabled;
         PauseTimerDuringCalls = s.PauseTimerDuringCalls;
         MinMeetingMinutes = s.MinMeetingMinutes.ToString(CultureInfo.CurrentCulture);
+        RefocusMinutes = s.RefocusMinutes.ToString(CultureInfo.CurrentCulture);
         IdleWarningMinutes = s.IdleWarningMinutes.ToString(CultureInfo.CurrentCulture);
         StartWithWindows = startup.IsEnabled();
+        AiEnabled = s.Ai.Enabled;
+        AiClaudeCode = s.Ai.ClaudeCode;
+        AiClaudeFolder = s.Ai.ClaudeProjectsFolder;
+        AiIdleGapMinutes = s.Ai.IdleGapMinutes.ToString(CultureInfo.CurrentCulture);
+        AiMinimumMinutes = s.Ai.MinimumMinutes.ToString(CultureInfo.CurrentCulture);
 
         Days.Clear();
         foreach (var d in new[] { DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday,
@@ -87,10 +99,16 @@ public sealed partial class SettingsViewModel(ISettingsStore store, IStartupRegi
             Message = "Intervalle de rappel : 5 minutes minimum.";
             return;
         }
-        if (!int.TryParse(MinMeetingMinutes, out var minMeeting) || minMeeting < 1 ||
+        if (!int.TryParse(MinMeetingMinutes, out var minMeeting) || minMeeting < 0 ||
+            !int.TryParse(RefocusMinutes, out var refocus) || refocus < 0 || refocus > 120 ||
             !int.TryParse(IdleWarningMinutes, out var idle) || idle < 1)
         {
             Message = "Les durées doivent être des nombres entiers de minutes.";
+            return;
+        }
+        if (!int.TryParse(AiIdleGapMinutes, out var aiIdle) || aiIdle < 1 || !int.TryParse(AiMinimumMinutes, out var aiMinimum) || aiMinimum < 0)
+        {
+            Message = "Agents d'IA : pause (1 minute minimum) et durée minimale en minutes entières.";
             return;
         }
 
@@ -115,9 +133,18 @@ public sealed partial class SettingsViewModel(ISettingsStore store, IStartupRegi
         s.TeamsDetectionEnabled = TeamsDetectionEnabled;
         s.PauseTimerDuringCalls = PauseTimerDuringCalls;
         s.MinMeetingMinutes = minMeeting;
+        s.RefocusMinutes = refocus;
         s.IdleWarningMinutes = idle;
         s.StartWithWindows = StartWithWindows;
         s.AlertRules = rules;
+        s.Ai = new AiTrackingSettings
+        {
+            Enabled = AiEnabled,
+            ClaudeCode = AiClaudeCode,
+            ClaudeProjectsFolder = AiClaudeFolder.Trim(),
+            IdleGapMinutes = aiIdle,
+            MinimumMinutes = aiMinimum,
+        };
         await store.SaveSettingsAsync(s);
         startup.Set(StartWithWindows);
         Message = "Paramètres enregistrés ✓";
