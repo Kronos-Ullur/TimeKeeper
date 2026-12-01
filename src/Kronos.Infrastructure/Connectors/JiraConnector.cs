@@ -142,7 +142,85 @@ public sealed partial class JiraConnector(HttpClient http, ConnectorConfig confi
 
         var json = await SendAsync(HttpMethod.Post, $"{Api}/issue", Json(new { fields }), ct);
         var key = json?["key"]?.GetValue<string>() ?? throw new ConnectorException("Réponse Jira sans clé de ticket.");
-        return new RemoteWorkItem(key, title, project, "", $"{BaseUrl}/browse/{key}");
+
+        // Le ticket existe : la suite est faite au mieux, un échec est signalé sans annuler la création.
+        var warnings = new List<string>();
+        async Task<T?> Try<T>(string step, Func<Task<T?>> action)
+        {
+            try
+            {
+                return await action();
+            }
+            catch (Exception ex) when (ex is ConnectorException or ConnectorUnavailableException)
+            {
+                warnings.Add($"{step} : {ex.Message}");
+                return default;
+            }
+        }
+
+        await Try("affectation", async () => { await AssignToMeAsync(key, ct); return true; });
+        var sprint = await Try("sprint", () => AddToActiveSprintAsync(project, key, ct));
+        if (sprint == "") warnings.Add("aucun sprint actif trouvé pour le projet " + project);
+        var status = await Try("passage en cours", () => StartProgressAsync(key, ct));
+
+        var notice = warnings.Count == 0 ? null : "Ticket créé, mais " + string.Join(" ; ", warnings);
+        return new RemoteWorkItem(key, title, project, status ?? "", $"{BaseUrl}/browse/{key}", Notice: notice);
+    }
+
+    private string? _myself;
+
+    /// <summary>Identifiant de l'utilisateur connecté : accountId (Cloud) ou nom d'utilisateur (Data Center).</summary>
+    private async Task<string> MyselfAsync(CancellationToken ct)
+    {
+        if (_myself is not null) return _myself;
+        var me = await SendAsync(HttpMethod.Get, $"{Api}/myself", null, ct);
+        return _myself = Str(me?[IsCloud ? "accountId" : "name"])
+                         ?? throw new ConnectorException("utilisateur Jira introuvable.");
+    }
+
+    private async Task AssignToMeAsync(string key, CancellationToken ct)
+    {
+        var me = await MyselfAsync(ct);
+        object body = IsCloud ? new { accountId = me } : new { name = me };
+        await SendAsync(HttpMethod.Put, $"{Api}/issue/{Uri.EscapeDataString(key)}/assignee", Json(body), ct);
+    }
+
+    private string Agile => $"{BaseUrl}/rest/agile/1.0";
+
+    /// <summary>Ajoute le ticket au sprint actif d'un tableau Scrum du projet ; "" si aucun sprint n'est actif.</summary>
+    private async Task<string?> AddToActiveSprintAsync(string project, string key, CancellationToken ct)
+    {
+        var boards = await SendAsync(HttpMethod.Get,
+            $"{Agile}/board?projectKeyOrId={Uri.EscapeDataString(project)}&type=scrum", null, ct);
+        foreach (var board in boards?["values"]?.AsArray() ?? [])
+        {
+            var sprints = await SendAsync(HttpMethod.Get, $"{Agile}/board/{Str(board?["id"])}/sprint?state=active", null, ct);
+            if (sprints?["values"]?.AsArray().FirstOrDefault() is not { } sprint) continue;
+            await SendAsync(HttpMethod.Post, $"{Agile}/sprint/{Str(sprint["id"])}/issue", Json(new { issues = new[] { key } }), ct);
+            return Str(sprint["name"]) ?? "";
+        }
+        return "";
+    }
+
+    [GeneratedRegex(@"progress|en cours", RegexOptions.IgnoreCase)]
+    private static partial Regex InProgressName();
+
+    /// <summary>
+    /// Applique la transition vers « In Progress » : de préférence un statut nommé ainsi, sinon le premier
+    /// statut de la catégorie « En cours » (indeterminate). Renvoie le nouveau statut.
+    /// </summary>
+    private async Task<string?> StartProgressAsync(string key, CancellationToken ct)
+    {
+        var url = $"{Api}/issue/{Uri.EscapeDataString(key)}/transitions";
+        var transitions = (await SendAsync(HttpMethod.Get, url, null, ct))?["transitions"]?.AsArray()
+            .OfType<JsonNode>()
+            .Where(t => Str(t["to"]?["statusCategory"]?["key"]) == "indeterminate")
+            .ToList() ?? [];
+        var transition = transitions.FirstOrDefault(t => InProgressName().IsMatch(Str(t["to"]?["name"]) ?? ""))
+                         ?? transitions.FirstOrDefault()
+                         ?? throw new ConnectorException("aucune transition vers « In Progress » disponible.");
+        await SendAsync(HttpMethod.Post, url, Json(new { transition = new { id = Str(transition["id"]) } }), ct);
+        return Str(transition["to"]?["name"]);
     }
 
     private RemoteWorkItem ToItem(JsonNode issue)

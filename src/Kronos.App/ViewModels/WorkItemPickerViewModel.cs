@@ -84,7 +84,9 @@ public sealed partial class WorkItemPickerViewModel(WorkItemService workItems, I
             Message = "";
             var item = await workItems.CreateAsync(target, title, description, CancellationToken.None);
             if (Results.All(r => r.Key != item.Key)) Results.Insert(0, item);
-            Message = $"Ticket {item.ExternalId} créé.";
+            Message = item.Notice is null
+                ? $"Ticket {item.DisplayId} créé" + (string.IsNullOrEmpty(item.Status) ? "." : $" ({item.Status}).")
+                : $"{item.DisplayId} : {item.Notice}";
             return item;
         }
         catch (Exception ex) when (ex is ConnectorException or ConnectorUnavailableException or InvalidOperationException)

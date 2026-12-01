@@ -214,7 +214,7 @@ public sealed partial class MeetingsViewModel : ObservableObject
         if (item is null) return;
         Picker.Selected = item;
         await _meetings.AssignAsync(row.Meeting, item);
-        Message = $"Ticket {item.ExternalId} créé et {row.Duration} imputées.";
+        Message = $"Ticket {item.DisplayId} créé et {row.Duration} imputées." + (item.Notice is null ? "" : $"\n{item.Notice}");
     }
 
     [RelayCommand]

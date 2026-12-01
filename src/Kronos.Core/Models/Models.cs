@@ -131,6 +131,9 @@ public sealed class WorkItem
     /// <summary>Référence lisible quand l'identifiant technique ne l'est pas (ex. Zoho « DC-T12 », Kantree « #482 »).</summary>
     public string? Reference { get; set; }
 
+    /// <summary>Avertissement de création à afficher (non persisté).</summary>
+    public string? Notice { get; set; }
+
     public string Key => BuildKey(ConnectorId, ExternalId);
     public bool IsLocal => ConnectorId == ConnectorConfig.LocalId;
     public string DisplayId => string.IsNullOrWhiteSpace(Reference) ? ExternalId : Reference;

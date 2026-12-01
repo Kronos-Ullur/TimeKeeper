@@ -69,6 +69,10 @@ Si le tenant interdit le consentement utilisateur, un administrateur peut accord
   « Terminé » : Closed, Done, Resolved…) sont proposés, y compris dans la recherche par texte. Une clé exacte (`ABC-123`)
   trouve aussi le ticket ouvert d'un collègue. À chaque rafraîchissement, les tickets clos ou réaffectés cessent d'être
   proposés (ils restent connus pour corriger les saisies existantes).
+- **Tickets Jira créés** (bouton « Créer un ticket », depuis une réunion ou le sélecteur) : le ticket est **affecté à
+  l'utilisateur**, ajouté au **sprint actif** d'un tableau Scrum du projet (API Agile de Jira Software) et passé **en cours**
+  (transition vers « In Progress » / « En cours », à défaut le premier statut de la catégorie « En cours »). Si une de ces
+  étapes échoue (pas de sprint actif, droits, workflow), le ticket reste créé et un avertissement l'indique.
 - **Azure DevOps** : PAT (Work Items Read & Write) ; ajout au champ *Completed Work* (déduit de *Remaining Work*)
   + commentaire dans l'historique. Si le processus n'a pas ces champs, seul le commentaire est ajouté.
 - **Kantree** : clé d'API personnelle ; espaces indiqués par leur ID. L'API publique n'a pas de saisie de temps :

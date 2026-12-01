@@ -56,6 +56,54 @@ public class JiraConnectorTests
         Assert.Equal("https://acme.atlassian.net/rest/api/3/issue/ABC-1/worklog/10042", _handler.Requests[0].Request.RequestUri!.ToString());
     }
 
+    [Fact]
+    public async Task Created_issue_is_assigned_to_me_added_to_active_sprint_and_started()
+    {
+        _handler.Respond(HttpStatusCode.Created, """{"key":"ABC-9"}""")
+                .Respond(HttpStatusCode.OK, """{"accountId":"acc-1"}""")
+                .Respond(HttpStatusCode.NoContent, "")
+                .Respond(HttpStatusCode.OK, """{"values":[{"id":3},{"id":7}]}""")
+                .Respond(HttpStatusCode.OK, """{"values":[]}""")
+                .Respond(HttpStatusCode.OK, """{"values":[{"id":42,"name":"Sprint 12"}]}""")
+                .Respond(HttpStatusCode.NoContent, "")
+                .Respond(HttpStatusCode.OK, """
+                    {"transitions":[
+                      {"id":"11","to":{"name":"Done","statusCategory":{"key":"done"}}},
+                      {"id":"5","to":{"name":"Review","statusCategory":{"key":"indeterminate"}}},
+                      {"id":"21","to":{"name":"In Progress","statusCategory":{"key":"indeterminate"}}}]}
+                    """)
+                .Respond(HttpStatusCode.NoContent, "");
+
+        var item = await Connector.CreateWorkItemAsync("Réunion", null, CancellationToken.None);
+
+        Assert.Null(item.Notice);
+        Assert.Equal("In Progress", item.Status);
+        var r = _handler.Requests;
+        Assert.Equal((HttpMethod.Put, "https://acme.atlassian.net/rest/api/3/issue/ABC-9/assignee"), (r[2].Request.Method, r[2].Request.RequestUri!.ToString()));
+        Assert.Equal("acc-1", JsonNode.Parse(r[2].Body)!["accountId"]!.GetValue<string>());
+        Assert.Equal("https://acme.atlassian.net/rest/agile/1.0/board?projectKeyOrId=ABC&type=scrum", r[3].Request.RequestUri!.ToString());
+        Assert.Equal("https://acme.atlassian.net/rest/agile/1.0/board/7/sprint?state=active", r[5].Request.RequestUri!.ToString());
+        Assert.Equal("https://acme.atlassian.net/rest/agile/1.0/sprint/42/issue", r[6].Request.RequestUri!.ToString());
+        Assert.Equal("ABC-9", JsonNode.Parse(r[6].Body)!["issues"]![0]!.GetValue<string>());
+        Assert.Equal("21", JsonNode.Parse(r[8].Body)!["transition"]!["id"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Issue_creation_survives_a_failed_follow_up_step()
+    {
+        _handler.Respond(HttpStatusCode.Created, """{"key":"ABC-9"}""")
+                .Respond(HttpStatusCode.OK, """{"accountId":"acc-1"}""")
+                .Respond(HttpStatusCode.NoContent, "")
+                .Respond(HttpStatusCode.NotFound, """{"errorMessages":["Jira Software absent"]}""")
+                .Respond(HttpStatusCode.OK, """{"transitions":[]}""");
+
+        var item = await Connector.CreateWorkItemAsync("Réunion", null, CancellationToken.None);
+
+        Assert.Equal("ABC-9", item.ExternalId);
+        Assert.Contains("sprint", item.Notice);
+        Assert.Contains("passage en cours", item.Notice);
+    }
+
     private static TimeEntry Entry() => new()
     {
         Date = new DateOnly(2026, 11, 25),
@@ -315,14 +363,24 @@ public class JiraDataCenterConnectorTests
     [Fact]
     public async Task Creates_issue_with_plain_text_description()
     {
-        _handler.Respond(HttpStatusCode.Created, """{"key":"ABC-9"}""");
+        _handler.Respond(HttpStatusCode.Created, """{"key":"ABC-9"}""")
+                .Respond(HttpStatusCode.OK, """{"name":"jdupont"}""")
+                .Respond(HttpStatusCode.NoContent, "")
+                .Respond(HttpStatusCode.OK, """{"values":[]}""")
+                .Respond(HttpStatusCode.OK, """{"transitions":[{"id":"21","to":{"name":"En cours","statusCategory":{"key":"indeterminate"}}}]}""")
+                .Respond(HttpStatusCode.NoContent, "");
 
         var item = await Connector.CreateWorkItemAsync("Réunion", "Point hebdo", CancellationToken.None);
 
         Assert.Equal("ABC-9", item.ExternalId);
-        var (request, body) = _handler.Requests.Single();
+        Assert.Equal("En cours", item.Status);
+        var (request, body) = _handler.Requests[0];
         Assert.Equal("https://jira.acme.local/rest/api/2/issue", request.RequestUri!.ToString());
         Assert.Equal("Point hebdo", JsonNode.Parse(body)!["fields"]!["description"]!.GetValue<string>());
+        // Data Center : affectation par nom d'utilisateur
+        Assert.Equal("https://jira.acme.local/rest/api/2/issue/ABC-9/assignee", _handler.Requests[2].Request.RequestUri!.ToString());
+        Assert.Equal("jdupont", JsonNode.Parse(_handler.Requests[2].Body)!["name"]!.GetValue<string>());
+        Assert.Contains("aucun sprint actif", item.Notice);
     }
 
     [Fact]

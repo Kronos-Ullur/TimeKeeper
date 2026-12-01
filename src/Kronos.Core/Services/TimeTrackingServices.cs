@@ -295,6 +295,7 @@ public sealed class WorkItemService(IWorkItemRepository store, IConnectorReposit
         Status = r.Status,
         Url = r.Url,
         Reference = r.Reference,
+        Notice = r.Notice,
     };
 }
 

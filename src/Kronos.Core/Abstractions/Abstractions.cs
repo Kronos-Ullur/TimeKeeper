@@ -102,7 +102,9 @@ public interface IAlertLog
 // Outils de gestion de projet : adaptateurs + descripteurs (registre ouvert à l'extension).
 // ---------------------------------------------------------------------------
 
-public sealed record RemoteWorkItem(string ExternalId, string Title, string Project, string Status, string Url, string? Reference = null);
+/// <param name="Notice">Avertissement non bloquant à la création (ex. ticket créé mais pas ajouté au sprint).</param>
+public sealed record RemoteWorkItem(string ExternalId, string Title, string Project, string Status, string Url, string? Reference = null,
+    string? Notice = null);
 
 /// <summary>Adaptateur vers un outil de gestion de projet (Jira, Azure DevOps, Kantree, Zoho…).</summary>
 public interface IProjectConnector
