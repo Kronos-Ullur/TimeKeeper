@@ -26,15 +26,32 @@ public static class ReportService
             byDay.Add(new DayTotal(d, Sum(inRange.Where(e => e.Date == d)), settings.IsWorkingDay(d)));
 
         return new PeriodReport(from, to, total, byDay,
-            Group(inRange, e => string.IsNullOrWhiteSpace(e.Project) ? "Sans projet" : e.Project, total),
+            ByProject(inRange),
             Group(inRange, e => string.IsNullOrWhiteSpace(e.WorkItemLabel) ? "Sans ticket" : e.WorkItemLabel, total),
-            Group(inRange, e => e.Source switch
-            {
-                EntrySource.Meeting => "Réunions / appels",
-                EntrySource.Timer => "Chronomètre",
-                _ => "Saisie manuelle",
-            }, total));
+            BySource(inRange));
     }
+
+    /// <summary>Répartition par projet, du plus gros au plus petit.</summary>
+    public static IReadOnlyList<GroupTotal> ByProject(IEnumerable<TimeEntry> entries)
+    {
+        var list = entries as IReadOnlyCollection<TimeEntry> ?? entries.ToList();
+        return Group(list, e => string.IsNullOrWhiteSpace(e.Project) ? "Sans projet" : e.Project, Sum(list));
+    }
+
+    /// <summary>Répartition par type d'activité (réunion, chronomètre, IA, saisie manuelle).</summary>
+    public static IReadOnlyList<GroupTotal> BySource(IEnumerable<TimeEntry> entries)
+    {
+        var list = entries as IReadOnlyCollection<TimeEntry> ?? entries.ToList();
+        return Group(list, e => SourceLabel(e.Source), Sum(list));
+    }
+
+    public static string SourceLabel(EntrySource source) => source switch
+    {
+        EntrySource.Meeting => "Réunions / appels",
+        EntrySource.Timer => "Chronomètre",
+        EntrySource.Ai => "IA / agents",
+        _ => "Saisie manuelle",
+    };
 
     public static TimeSpan Sum(IEnumerable<TimeEntry> entries) =>
         entries.Aggregate(TimeSpan.Zero, (acc, e) => acc + e.Duration);

@@ -67,12 +67,13 @@ public sealed class TodayViewModelTests : IDisposable
     private readonly FakeDialogs _dialogs = new();
     private readonly TodayViewModel _vm;
     private readonly TimeEntryService _entries;
+    private readonly TimerService _timer;
 
     public TodayViewModelTests()
     {
         var s = _db.Store;
         _entries = new TimeEntryService(s, s, _clock);
-        var timer = new TimerService(s, s, _entries, _clock);
+        var timer = _timer = new TimerService(s, s, _entries, _clock);
         var picker = new WorkItemPickerViewModel(new WorkItemService(s, s, new FakeConnectorFactory(new FakeConnector()), _clock), s);
         _vm = new TodayViewModel(s, _entries, timer, picker, _clock, new ImmediateDispatcher(), _dialogs);
     }
@@ -100,6 +101,69 @@ public sealed class TodayViewModelTests : IDisposable
         Assert.Equal("1 h 30", row.Duration);
         Assert.Equal("1 h 30", _vm.DayTotal);
         Assert.Equal("", _vm.Comment);
+    }
+
+    [Fact]
+    public async Task Summarizes_day_by_project_and_type()
+    {
+        var day = new DateOnly(2026, 11, 25);
+        await _entries.AddAsync(new TimeEntry { Date = day, Duration = TimeSpan.FromHours(3), WorkItemLabel = "Dev", Project = "Alpha", Source = EntrySource.Timer }, null);
+        await _entries.AddAsync(new TimeEntry { Date = day, Duration = TimeSpan.FromHours(1), WorkItemLabel = "Daily", Project = "Beta", Source = EntrySource.Meeting }, null);
+        await _entries.AddAsync(new TimeEntry { Date = day.AddDays(-1), Duration = TimeSpan.FromHours(8), WorkItemLabel = "Hier", Project = "Gamma" }, null);
+        await _vm.LoadAsync();
+
+        Assert.True(_vm.HasSummary);
+        Assert.Equal(["Alpha", "Beta"], _vm.ProjectSlices.Select(s => s.Label));
+        Assert.Equal(0.75, _vm.ProjectSlices[0].Share, 3);
+        Assert.Equal(["Chronomètre", "Réunions / appels"], _vm.SourceSlices.Select(s => s.Label));
+        Assert.NotEqual(_vm.SourceSlices[0].Color, _vm.SourceSlices[1].Color);
+
+        _vm.Day = new DateTime(2026, 11, 27);
+        await _vm.LoadAsync();
+        Assert.False(_vm.HasSummary);
+        Assert.Empty(_vm.SourceSlices);
+    }
+
+    [Fact]
+    public async Task Summary_includes_running_timer_and_follows_it_minute_by_minute()
+    {
+        var day = new DateOnly(2026, 11, 25);
+        await _entries.AddAsync(new TimeEntry { Date = day, Duration = TimeSpan.FromHours(1), WorkItemLabel = "Daily", Project = "Beta", Source = EntrySource.Meeting }, null);
+        await _vm.LoadAsync();
+
+        var item = new WorkItem { ConnectorId = ConnectorConfig.LocalId, ExternalId = "LOC-1", Title = "Dev", Project = "Alpha" };
+        await _timer.StartAsync(item, "");
+        _clock.Advance(TimeSpan.FromSeconds(30));
+        _vm.Tick();
+        Assert.Equal(["Beta"], _vm.ProjectSlices.Select(s => s.Label)); // moins d'une minute : rien encore
+
+        _clock.Advance(TimeSpan.FromHours(3));
+        _vm.Tick();
+        Assert.Equal(["Alpha", "Beta"], _vm.ProjectSlices.Select(s => s.Label));
+        Assert.Equal("3 h", _vm.ProjectSlices[0].Duration);
+        Assert.Equal(0.75, _vm.ProjectSlices[0].Share, 3);
+        Assert.Contains(_vm.SourceSlices, s => s.Label == "Chronomètre" && s.Duration == "3 h");
+        Assert.Equal("1 h", _vm.DayTotal); // le total du jour ne compte que les saisies enregistrées
+
+        _vm.Day = new DateTime(2026, 11, 24);
+        await _vm.LoadAsync();
+        Assert.False(_vm.HasSummary); // le chronomètre n'apparaît que sur son jour de démarrage
+    }
+
+    [Fact]
+    public void Small_projects_are_grouped_under_others()
+    {
+        var day = new DateOnly(2026, 11, 25);
+        var entries = Enumerable.Range(1, 8)
+            .Select(i => new TimeEntry { Date = day, Duration = TimeSpan.FromMinutes(10 * (10 - i)), Project = $"P{i}" })
+            .ToList();
+
+        var slices = PieSlice.ForProjects(entries).ToList();
+
+        Assert.Equal(7, slices.Count);
+        Assert.Equal("Autres (2)", slices[^1].Label);
+        Assert.Equal("50 min", slices[^1].Duration);
+        Assert.Equal(1.0, slices.Sum(s => s.Share), 3);
     }
 
     [Fact]

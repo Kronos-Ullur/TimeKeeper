@@ -69,6 +69,46 @@ public sealed class HistoryRow(EntryChange change)
     };
 }
 
+/// <summary>Part d'un camembert : libellé, durée, part (0–1) et couleur (#RRGGBB).</summary>
+public sealed record PieSlice(string Label, string Duration, double Share, string Color)
+{
+    public string Percent => $"{Share:P0}";
+
+    /// <summary>Couleurs des projets, attribuées dans l'ordre décroissant du temps passé.</summary>
+    internal static readonly string[] ProjectPalette = ["#4F46E5", "#0EA5E9", "#10B981", "#F59E0B", "#EC4899", "#14B8A6"];
+    internal const string OtherColor = "#9CA3AF";
+    internal const int MaxProjects = 6;
+
+    public static IEnumerable<PieSlice> ForProjects(IReadOnlyList<TimeEntry> entries)
+    {
+        var groups = ReportService.ByProject(entries);
+        var slices = groups.Take(MaxProjects)
+            .Select((g, i) => Of(g, ProjectPalette[i % ProjectPalette.Length]))
+            .ToList();
+        var rest = groups.Skip(MaxProjects).ToList();
+        if (rest.Count > 0)
+        {
+            var total = rest.Aggregate(TimeSpan.Zero, (acc, g) => acc + g.Total);
+            slices.Add(new PieSlice($"Autres ({rest.Count})", DurationParser.Format(total), rest.Sum(g => g.Share), OtherColor));
+        }
+        return slices;
+    }
+
+    public static IEnumerable<PieSlice> ForSources(IReadOnlyList<TimeEntry> entries)
+    {
+        var colors = new Dictionary<string, string>
+        {
+            [ReportService.SourceLabel(EntrySource.Meeting)] = "#F59E0B",
+            [ReportService.SourceLabel(EntrySource.Timer)] = "#4F46E5",
+            [ReportService.SourceLabel(EntrySource.Ai)] = "#8B5CF6",
+            [ReportService.SourceLabel(EntrySource.Manual)] = "#10B981",
+        };
+        return ReportService.BySource(entries).Select(g => Of(g, colors.GetValueOrDefault(g.Label, OtherColor)));
+    }
+
+    private static PieSlice Of(GroupTotal g, string color) => new(g.Label, DurationParser.Format(g.Total), g.Share, color);
+}
+
 public sealed partial class TodayViewModel : ObservableObject
 {
     private readonly ITimeEntryRepository _store;
@@ -77,6 +117,9 @@ public sealed partial class TodayViewModel : ObservableObject
     private readonly IClock _clock;
     private readonly IDialogService _dialogs;
     private (DateTime Locked, DateTime Unlocked)? _idle;
+    private List<TimeEntry> _dayEntries = [];
+    /// <summary>Minutes du chronomètre déjà comptées dans les camemberts (-1 : chronomètre absent du jour affiché).</summary>
+    private long _summaryMinutes = -1;
 
     public TodayViewModel(ITimeEntryRepository store, TimeEntryService entries, TimerService timer, WorkItemPickerViewModel picker,
         IClock clock, IUiDispatcher ui, IDialogService dialogs)
@@ -95,6 +138,11 @@ public sealed partial class TodayViewModel : ObservableObject
 
     public WorkItemPickerViewModel Picker { get; }
     public ObservableCollection<EntryRow> Entries { get; } = [];
+
+    /// <summary>Résumé du jour affiché : répartition par projet et par type d'activité.</summary>
+    public ObservableCollection<PieSlice> ProjectSlices { get; } = [];
+    public ObservableCollection<PieSlice> SourceSlices { get; } = [];
+    [ObservableProperty] private bool _hasSummary;
 
     /// <summary>Historique de la saisie en cours de modification (le plus récent en premier).</summary>
     public ObservableCollection<HistoryRow> EditHistory { get; } = [];
@@ -129,12 +177,49 @@ public sealed partial class TodayViewModel : ObservableObject
         Entries.Clear();
         foreach (var e in list.OrderBy(e => e.Start ?? e.UpdatedAt)) Entries.Add(new EntryRow(e));
         DayTotal = DurationParser.Format(ReportService.Sum(list));
+        _dayEntries = list.ToList();
         UpdateTimerState();
+    }
+
+    /// <summary>
+    /// Recalcule les camemberts : saisies du jour affiché plus, s'il a démarré ce jour-là, le chronomètre en cours
+    /// (compté comme du temps « Chronomètre » sur son projet, jusqu'à la minute écoulée).
+    /// </summary>
+    private void RefreshSummary()
+    {
+        var entries = new List<TimeEntry>(_dayEntries);
+        _summaryMinutes = -1;
+        if (_timer.Current is { } running && DateOnly.FromDateTime(running.StartedAt) == DateOnly.FromDateTime(Day))
+        {
+            _summaryMinutes = (long)_timer.Elapsed.TotalMinutes;
+            if (_summaryMinutes > 0)
+                entries.Add(new TimeEntry
+                {
+                    Date = DateOnly.FromDateTime(running.StartedAt),
+                    Start = running.StartedAt,
+                    Duration = TimeSpan.FromMinutes(_summaryMinutes),
+                    Project = running.Project,
+                    WorkItemLabel = running.Label,
+                    Source = EntrySource.Timer,
+                });
+        }
+        Fill(ProjectSlices, PieSlice.ForProjects(entries));
+        Fill(SourceSlices, PieSlice.ForSources(entries));
+        HasSummary = ProjectSlices.Count > 0;
+    }
+
+    private static void Fill<T>(ObservableCollection<T> target, IEnumerable<T> items)
+    {
+        target.Clear();
+        foreach (var i in items) target.Add(i);
     }
 
     public void Tick()
     {
-        if (_timer.IsRunning) Elapsed = _timer.Elapsed.ToString(@"hh\:mm\:ss");
+        if (!_timer.IsRunning) return;
+        Elapsed = _timer.Elapsed.ToString(@"hh\:mm\:ss");
+        // Les camemberts ne bougent qu'à chaque minute entière : inutile de les redessiner chaque seconde.
+        if (_summaryMinutes >= 0 && (long)_timer.Elapsed.TotalMinutes != _summaryMinutes) RefreshSummary();
     }
 
     private void UpdateTimerState()
@@ -142,6 +227,7 @@ public sealed partial class TodayViewModel : ObservableObject
         IsRunning = _timer.IsRunning;
         RunningLabel = _timer.Current?.Label ?? "";
         Elapsed = _timer.Elapsed.ToString(@"hh\:mm\:ss");
+        RefreshSummary();
     }
 
     [RelayCommand]

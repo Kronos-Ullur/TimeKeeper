@@ -162,6 +162,20 @@ public class ReportServiceTests
     }
 
     [Fact]
+    public void Groups_by_source_including_ai()
+    {
+        var d = new DateOnly(2026, 11, 23);
+        var groups = ReportService.BySource(
+        [
+            new TimeEntry { Date = d, Duration = TimeSpan.FromHours(3), Source = EntrySource.Ai },
+            new TimeEntry { Date = d, Duration = TimeSpan.FromHours(1), Source = EntrySource.Manual },
+        ]);
+
+        Assert.Equal(["IA / agents", "Saisie manuelle"], groups.Select(g => g.Label));
+        Assert.Equal(0.75, groups[0].Share, 3);
+    }
+
+    [Fact]
     public void Start_of_week_is_monday()
     {
         Assert.Equal(new DateOnly(2026, 11, 23), ReportService.StartOfWeek(new DateOnly(2026, 11, 29))); // dimanche
