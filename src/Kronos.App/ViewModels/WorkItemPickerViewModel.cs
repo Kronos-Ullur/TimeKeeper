@@ -63,10 +63,12 @@ public sealed partial class WorkItemPickerViewModel(WorkItemService workItems, I
 
     private void Apply(IReadOnlyList<WorkItem> items)
     {
-        var selectedKey = Selected?.Key;
+        // Vider la liste désélectionne (liaison SelectedItem) : le ticket choisi est conservé même absent des résultats.
+        var previous = Selected;
         Results.Clear();
         foreach (var i in items) Results.Add(i);
-        Selected = Results.FirstOrDefault(r => r.Key == selectedKey) ?? Selected;
+        if (previous is not null && Results.All(r => r.Key != previous.Key)) Results.Insert(0, previous);
+        Selected = previous is null ? null : Results.First(r => r.Key == previous.Key);
     }
 
     [RelayCommand]

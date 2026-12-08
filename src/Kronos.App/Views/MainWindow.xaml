@@ -40,6 +40,9 @@
             <TabItem Header="📊  Historique">
                 <views:HistoryView DataContext="{Binding History}" />
             </TabItem>
+            <TabItem Header="📅  Plan de charge">
+                <views:WorkloadView DataContext="{Binding Workload}" />
+            </TabItem>
             <TabItem>
                 <TabItem.Header>
                     <StackPanel Orientation="Horizontal">

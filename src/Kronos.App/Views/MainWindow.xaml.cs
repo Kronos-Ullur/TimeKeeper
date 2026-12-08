@@ -17,6 +17,7 @@ public static class Converters
     public static IValueConverter NotEmptyToVisible { get; } = new Lambda(v => v is string s && s.Length > 0 ? Visibility.Visible : Visibility.Collapsed);
     public static IValueConverter EmptyToVisible { get; } = new Lambda(v => v is string { Length: > 0 } ? Visibility.Collapsed : Visibility.Visible);
     public static IValueConverter InverseBoolToVisible { get; } = new Lambda(v => v is true ? Visibility.Collapsed : Visibility.Visible);
+    public static IValueConverter Not { get; } = new Lambda(v => v is not true);
 
     private sealed class Lambda(Func<object?, object> convert) : IValueConverter
     {

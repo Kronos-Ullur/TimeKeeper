@@ -34,7 +34,8 @@ public sealed class TimeEntryService(ITimeEntryRepository store, IWorkItemReposi
     /// Enregistre une saisie modifiée et l'historise. Si elle avait déjà été envoyée, la correction est mise en
     /// attente : la synchronisation la répercutera dans l'outil distant.
     /// </summary>
-    public async Task UpdateAsync(TimeEntry entry)
+    /// <param name="reason">Motif ajouté en tête de la ligne d'historique (ex. répartition automatique).</param>
+    public async Task UpdateAsync(TimeEntry entry, string? reason = null)
     {
         var existing = await store.GetEntryAsync(entry.Id)
             ?? throw new InvalidOperationException("Saisie introuvable.");
@@ -46,7 +47,7 @@ public sealed class TimeEntryService(ITimeEntryRepository store, IWorkItemReposi
         ApplySyncStatus(entry);
         entry.UpdatedAt = clock.Now;
         await store.SaveEntryAsync(entry);
-        await LogAsync(entry.Id, EntryChangeKind.Modified, string.Join(" · ", changes));
+        await LogAsync(entry.Id, EntryChangeKind.Modified, (reason is null ? "" : reason + " · ") + string.Join(" · ", changes));
         EntriesChanged?.Invoke(this, EventArgs.Empty);
     }
 

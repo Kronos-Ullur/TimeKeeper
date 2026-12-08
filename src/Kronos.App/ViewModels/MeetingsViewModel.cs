@@ -129,6 +129,9 @@ public sealed partial class MeetingsViewModel : ObservableObject
         {
             if (row.IsAssigned)
             {
+                if (Picker.Selected is null && (await _meetings.GetEntryAsync(row.Meeting))?.WorkItemKey is not null
+                    && !_dialogs.Confirm("Aucun ticket n'est sélectionné à droite : la réunion sera enregistrée sans ticket. Continuer ?"))
+                    return;
                 var entry = await _meetings.ReassignAsync(row.Meeting, Picker.Selected, EditTitle, duration, refocus);
                 Message = $"Imputation modifiée : {DurationParser.Format(entry.Duration)} sur {entry.WorkItemLabel}" +
                           (entry.Sent is not null ? " — la correction sera envoyée à l'outil." : ".");

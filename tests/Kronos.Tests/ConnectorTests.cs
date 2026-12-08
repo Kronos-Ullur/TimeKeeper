@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Kronos.Core.Abstractions;
 using Kronos.Core.Models;
 using Kronos.Infrastructure.Connectors;
+using Kronos.Infrastructure.Persistence;
 
 namespace Kronos.Tests;
 
@@ -296,6 +297,18 @@ public class AzureDevOpsConnectorTests
     }
 
     [Fact]
+    public async Task Search_by_number_ignores_items_of_other_projects()
+    {
+        _handler
+            .Respond(HttpStatusCode.OK, """{"value":[{"id":670,"fields":{"System.Title":"Plage réseau","System.State":"Active","System.TeamProject":"Autre projet"}}]}""")
+            .Respond(HttpStatusCode.OK, """{"value":[{"id":671,"fields":{"System.Title":"Recette","System.State":"Active","System.TeamProject":"mon projet"}}]}""");
+
+        Assert.Empty(await Connector.SearchAsync("670", CancellationToken.None));
+        var found = Assert.Single(await Connector.SearchAsync("#671", CancellationToken.None));
+        Assert.Equal("671", found.ExternalId);
+    }
+
+    [Fact]
     public async Task Fetch_assigned_runs_wiql_then_loads_items()
     {
         _handler
@@ -389,5 +402,41 @@ public class JiraDataCenterConnectorTests
         var descriptor = new JiraDataCenterDescriptor(new HttpClient(_handler));
         Assert.Null(descriptor.Validate(_config));
         Assert.IsType<JiraConnector>(descriptor.Create(_config));
+    }
+}
+
+public sealed class AzureDevOpsCacheCleanupTests : IDisposable
+{
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "kronos-tests", Guid.NewGuid().ToString("N"));
+    private string Db => Path.Combine(_dir, "test.db");
+
+    public void Dispose()
+    {
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        try { Directory.Delete(_dir, true); } catch (IOException) { }
+    }
+
+    [Fact]
+    public async Task Ticket_cached_under_another_project_connector_is_no_longer_offered()
+    {
+        var store = new SqliteKronosStore(Db, new PlainTextSecretProtector());
+        var owner = new ConnectorConfig { Name = "Métropole", Type = "azure-devops", BaseUrl = "https://ado/org", Project = "metropole-aix" };
+        var other = new ConnectorConfig { Name = "Audit", Type = "azure-devops", BaseUrl = "https://ado/org", Project = "Orano%20Audit5S" };
+        await store.SaveConnectorAsync(owner);
+        await store.SaveConnectorAsync(other);
+        await store.SaveWorkItemsAsync(
+        [
+            new WorkItem { ConnectorId = owner.Id, ExternalId = "670", Title = "Plage réseau", Project = "metropole-aix" },
+            new WorkItem { ConnectorId = other.Id, ExternalId = "670", Title = "Plage réseau", Project = "metropole-aix" },
+            new WorkItem { ConnectorId = other.Id, ExternalId = "12", Title = "Audit", Project = "Orano Audit5S" },
+        ]);
+        Assert.Equal(2, (await store.SearchWorkItemsAsync("670")).Count);
+
+        var reopened = new SqliteKronosStore(Db, new PlainTextSecretProtector()); // nettoyage au démarrage
+
+        var found = Assert.Single(await reopened.SearchWorkItemsAsync("670"));
+        Assert.Equal(owner.Id, found.ConnectorId);
+        Assert.Single(await reopened.SearchWorkItemsAsync("Audit"));
+        Assert.NotNull(await reopened.GetWorkItemAsync(WorkItem.BuildKey(other.Id, "670"))); // toujours lisible pour les saisies
     }
 }

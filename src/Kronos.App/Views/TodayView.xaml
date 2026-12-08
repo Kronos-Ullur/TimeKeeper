@@ -114,6 +114,8 @@
         <DockPanel Grid.Column="2">
             <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="{Binding BalanceLabel}" Command="{Binding BalanceDayCommand}" ToolTip="{Binding BalanceTooltip}"
+                            Visibility="{Binding CanBalance, Converter={StaticResource BoolToVis}}" Margin="0,0,12,0" />
                     <Button Content="◀" Command="{Binding PreviousDayCommand}" ToolTip="Jour précédent" />
                     <Button Content="Aujourd'hui" Command="{Binding GoTodayCommand}" />
                     <Button Content="▶" Command="{Binding NextDayCommand}" ToolTip="Jour suivant" Margin="0" />

@@ -1,0 +1,405 @@
+<UserControl x:Class="Kronos.App.Views.WorkloadView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="clr-namespace:Kronos.App.Views"
+             x:Name="Root">
+    <UserControl.Resources>
+        <SolidColorBrush x:Key="Warning" Color="#F59E0B" />
+        <SolidColorBrush x:Key="Track" Color="#E5E7EB" />
+
+        <!-- Jauge fine : prévu (piste) / réalisé (remplissage) -->
+        <Style x:Key="Meter" TargetType="ProgressBar">
+            <Setter Property="Height" Value="5" />
+            <Setter Property="Minimum" Value="0" />
+            <Setter Property="Maximum" Value="1" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Background" Value="{StaticResource Track}" />
+            <Setter Property="Foreground" Value="{StaticResource Accent}" />
+        </Style>
+
+        <!-- Case cliquable sans le chrome d'un bouton -->
+        <Style x:Key="CellButton" TargetType="Button">
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <ContentPresenter />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Bascule Jours / Semaines -->
+        <Style x:Key="Segment" TargetType="RadioButton">
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Bg" Padding="12,5" Background="White" BorderBrush="{StaticResource Border}" BorderThickness="1">
+                            <ContentPresenter />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bg" Property="Background" Value="{StaticResource Accent}" />
+                                <Setter TargetName="Bg" Property="BorderBrush" Value="{StaticResource Accent}" />
+                                <Setter Property="Foreground" Value="White" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Case à cocher d'un jour : « Lun / 30/11 » -->
+        <Style x:Key="DayToggle" TargetType="ToggleButton">
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="Bg" Margin="0,0,3,0" Padding="0,4" CornerRadius="4" Background="White"
+                                BorderBrush="{StaticResource Border}" BorderThickness="1">
+                            <ContentPresenter HorizontalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bg" Property="Background" Value="{StaticResource Accent}" />
+                                <Setter TargetName="Bg" Property="BorderBrush" Value="{StaticResource Accent}" />
+                                <Setter Property="Foreground" Value="White" />
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bg" Property="BorderBrush" Value="{StaticResource Accent}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <DataTemplate x:Key="FocusTemplate">
+            <StackPanel Margin="0,0,0,8">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Right" Text="{Binding Remaining}" FontWeight="SemiBold">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Foreground" Value="{StaticResource Accent}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Done}" Value="True">
+                                        <Setter Property="Foreground" Value="{StaticResource Success}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <TextBlock Text="{Binding Project}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Project}" />
+                </DockPanel>
+                <ProgressBar Value="{Binding Progress, Mode=OneWay}" Margin="0,4,0,2" Height="6">
+                    <ProgressBar.Style>
+                        <Style TargetType="ProgressBar" BasedOn="{StaticResource Meter}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Done}" Value="True">
+                                    <Setter Property="Foreground" Value="{StaticResource Success}" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding IsOver}" Value="True">
+                                    <Setter Property="Foreground" Value="{StaticResource Danger}" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ProgressBar.Style>
+                </ProgressBar>
+                <TextBlock Text="{Binding Detail}" FontSize="11" Foreground="{StaticResource Muted}" />
+            </StackPanel>
+        </DataTemplate>
+
+        <DataTemplate x:Key="CellTemplate">
+            <Button Style="{StaticResource CellButton}" Margin="3" ToolTip="{Binding Tooltip}"
+                    Command="{Binding DataContext.EditCellCommand, ElementName=Root}" CommandParameter="{Binding}">
+                <Border CornerRadius="4" Padding="6,5" MinHeight="42" BorderThickness="1">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="Background" Value="Transparent" />
+                            <Setter Property="BorderBrush" Value="{StaticResource Border}" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding HasPlan}" Value="True">
+                                    <Setter Property="Background" Value="{StaticResource AccentSoft}" />
+                                    <Setter Property="BorderBrush" Value="#C7D2FE" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding IsUnplanned}" Value="True">
+                                    <Setter Property="Background" Value="#FFFBEB" />
+                                    <Setter Property="BorderBrush" Value="#FDE68A" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding IsCurrent}" Value="True">
+                                    <Setter Property="BorderBrush" Value="{StaticResource Accent}" />
+                                </DataTrigger>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter Property="BorderBrush" Value="{StaticResource Accent}" />
+                                </Trigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock FontSize="12" HorizontalAlignment="Center">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Text" Value="{Binding Text}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsUnplanned}" Value="True">
+                                            <Setter Property="Foreground" Value="#92400E" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding IsOver}" Value="True">
+                                            <Setter Property="Foreground" Value="{StaticResource Danger}" />
+                                            <Setter Property="FontWeight" Value="SemiBold" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding IsEmpty}" Value="True">
+                                            <Setter Property="Text" Value="+" />
+                                            <Setter Property="Foreground" Value="#D1D5DB" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <TextBlock Text="{Binding Days}" FontSize="10" Foreground="{StaticResource Muted}" HorizontalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis"
+                                   Visibility="{Binding HasDays, Converter={StaticResource BoolToVis}}" />
+                        <ProgressBar Value="{Binding Progress, Mode=OneWay}" Margin="0,4,0,0"
+                                     Visibility="{Binding HasPlan, Converter={StaticResource BoolToVis}}">
+                            <ProgressBar.Style>
+                                <Style TargetType="ProgressBar" BasedOn="{StaticResource Meter}">
+                                    <Setter Property="Background" Value="White" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsOver}" Value="True">
+                                            <Setter Property="Foreground" Value="{StaticResource Danger}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </ProgressBar.Style>
+                        </ProgressBar>
+                    </StackPanel>
+                </Border>
+            </Button>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <Grid Margin="4,12,4,4">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="320" />
+            <ColumnDefinition Width="16" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- Colonne gauche : à faire + saisie du prévisionnel -->
+        <DockPanel Grid.Column="0">
+            <Border DockPanel.Dock="Bottom" Style="{StaticResource Card}" Margin="0">
+                <StackPanel>
+                    <TextBlock Text="{Binding FormTitle}" FontWeight="SemiBold" TextWrapping="Wrap" />
+
+                    <TextBlock Text="Projet" Style="{StaticResource Label}" />
+                    <ComboBox IsEditable="True" ItemsSource="{Binding ProjectSuggestions}"
+                              Text="{Binding Project, UpdateSourceTrigger=PropertyChanged}"
+                              ToolTip="Choisissez un projet connu ou tapez un nouveau nom" />
+
+                    <DockPanel Margin="0,8,0,3">
+                        <Button DockPanel.Dock="Right" Content="Lun – Ven" Style="{StaticResource Link}" Padding="2,0" Margin="0"
+                                Command="{Binding CheckWorkingDaysCommand}" ToolTip="Cocher tous les jours ouvrés" />
+                        <TextBlock Text="Jours" Foreground="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center" />
+                    </DockPanel>
+                    <DockPanel>
+                        <DatePicker DockPanel.Dock="Top" SelectedDate="{Binding FormWeek}" Margin="0,0,0,4"
+                                    ToolTip="Semaine à planifier (n'importe quel jour de la semaine)" />
+                        <ItemsControl ItemsSource="{Binding DayOptions}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <UniformGrid Rows="1" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <ToggleButton Style="{StaticResource DayToggle}" IsChecked="{Binding IsChecked}">
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding Label}" FontSize="11" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                            <TextBlock Text="{Binding Date}" FontSize="9" HorizontalAlignment="Center" />
+                                        </StackPanel>
+                                    </ToggleButton>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </DockPanel>
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="8" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="Charge par jour" Style="{StaticResource Label}" />
+                            <TextBox Text="{Binding Load, UpdateSourceTrigger=PropertyChanged}"
+                                     ToolTip="1j, 0,5 j, 4h, 3h30 — un nombre seul est un nombre d'heures ; 0 retire le prévisionnel">
+                                <TextBox.InputBindings>
+                                    <KeyBinding Key="Enter" Command="{Binding SaveCommand}" />
+                                </TextBox.InputBindings>
+                            </TextBox>
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="Répéter (semaines)" Style="{StaticResource Label}" />
+                            <TextBox Text="{Binding RepeatWeeks, UpdateSourceTrigger=PropertyChanged}"
+                                     ToolTip="Mêmes jours sur plusieurs semaines consécutives" />
+                        </StackPanel>
+                    </Grid>
+
+                    <TextBlock Text="Note (facultatif)" Style="{StaticResource Label}" />
+                    <TextBox Text="{Binding Note, UpdateSourceTrigger=PropertyChanged}" />
+
+                    <TextBlock Text="{Binding EditHint}" Style="{StaticResource Hint}" Margin="0,6,0,0"
+                               Visibility="{Binding EditHint, Converter={x:Static views:Converters.NotEmptyToVisible}}" />
+                    <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                        <Button Content="Enregistrer" Style="{StaticResource Primary}" Command="{Binding SaveCommand}" />
+                        <Button Content="Supprimer" Style="{StaticResource Link}" Foreground="{StaticResource Danger}" Command="{Binding DeleteCommand}"
+                                Visibility="{Binding CanDelete, Converter={StaticResource BoolToVis}}" />
+                        <Button Content="Annuler" Style="{StaticResource Link}" Command="{Binding CancelEditCommand}" />
+                    </StackPanel>
+                    <TextBlock Text="{Binding Message}" Style="{StaticResource Hint}" Margin="0,8,0,0" Foreground="{StaticResource Accent}"
+                               Visibility="{Binding Message, Converter={x:Static views:Converters.NotEmptyToVisible}}" />
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource Card}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <TextBlock Text="AUJOURD'HUI" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Muted}" />
+                        <TextBlock Text="{Binding TodaySummary}" Style="{StaticResource Hint}" Margin="0,2,0,6" />
+                        <ItemsControl ItemsSource="{Binding TodayFocus}" ItemTemplate="{StaticResource FocusTemplate}" />
+
+                        <TextBlock Text="CETTE SEMAINE" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Muted}" Margin="0,6,0,0" />
+                        <TextBlock Text="{Binding WeekSummary}" Style="{StaticResource Hint}" Margin="0,2,0,6" />
+                        <ItemsControl ItemsSource="{Binding WeekFocus}" ItemTemplate="{StaticResource FocusTemplate}" />
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+        </DockPanel>
+
+        <!-- Colonne droite : grille projets × jours (ou semaines) -->
+        <DockPanel Grid.Column="2">
+            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <RadioButton Style="{StaticResource Segment}" Content="Jours" IsChecked="{Binding IsDayView, Mode=OneWay}"
+                                 Command="{Binding ShowDaysCommand}" GroupName="WorkloadMode" />
+                    <RadioButton Style="{StaticResource Segment}" Content="Semaines" Margin="0,0,16,0"
+                                 IsChecked="{Binding IsDayView, Mode=OneWay, Converter={x:Static views:Converters.Not}}"
+                                 Command="{Binding ShowWeeksCommand}" GroupName="WorkloadMode" />
+                    <TextBlock Text="1 j =" VerticalAlignment="Center" Foreground="{StaticResource Muted}" Margin="0,0,4,0" />
+                    <TextBox Text="{Binding Capacity, UpdateSourceTrigger=PropertyChanged}" Width="38"
+                             ToolTip="Capacité d'un jour ouvré, en heures (Entrée pour enregistrer)">
+                        <TextBox.InputBindings>
+                            <KeyBinding Key="Enter" Command="{Binding SaveCapacityCommand}" />
+                        </TextBox.InputBindings>
+                    </TextBox>
+                    <TextBlock Text="h" VerticalAlignment="Center" Foreground="{StaticResource Muted}" Margin="4,0,16,0" />
+                    <Button Content="◀" Command="{Binding PreviousWeeksCommand}" ToolTip="Semaine précédente" />
+                    <Button Content="Cette semaine" Command="{Binding GoThisWeekCommand}" />
+                    <Button Content="▶" Command="{Binding NextWeeksCommand}" ToolTip="Semaine suivante" Margin="0" />
+                </StackPanel>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="Plan de charge" FontSize="18" FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding Period}" Foreground="{StaticResource Muted}" FontSize="12" />
+                </StackPanel>
+            </DockPanel>
+
+            <!-- Légende -->
+            <WrapPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+                <Border Width="12" Height="12" CornerRadius="3" Background="{StaticResource AccentSoft}" BorderBrush="#C7D2FE" BorderThickness="1" Margin="0,0,5,0" />
+                <TextBlock Text="Prévu (réalisé / prévu)" Style="{StaticResource Hint}" Margin="0,0,16,0" />
+                <Border Width="12" Height="12" CornerRadius="3" Background="#FFFBEB" BorderBrush="#FDE68A" BorderThickness="1" Margin="0,0,5,0" />
+                <TextBlock Text="Réalisé sans prévisionnel" Style="{StaticResource Hint}" Margin="0,0,16,0" />
+                <TextBlock Text="Rouge : dépassement" Style="{StaticResource Hint}" Foreground="{StaticResource Danger}" Margin="0,0,16,0" />
+                <TextBlock Text="Cliquez une case pour planifier ou modifier." Style="{StaticResource Hint}" />
+            </WrapPanel>
+
+            <Border Style="{StaticResource Card}" Margin="0" Padding="10">
+                <DockPanel>
+                    <!-- En-têtes : jours ou semaines, et charge totale -->
+                    <Grid DockPanel.Dock="Top" Margin="0,0,0,4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="150" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="PROJET" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Muted}" VerticalAlignment="Bottom" Margin="0,0,0,4" />
+                        <ItemsControl Grid.Column="1" ItemsSource="{Binding Columns}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <UniformGrid Rows="1" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel Margin="3,0" ToolTip="{Binding Tooltip}">
+                                        <TextBlock HorizontalAlignment="Center">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsCurrent}" Value="True">
+                                                            <Setter Property="Foreground" Value="{StaticResource Accent}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                            <Run Text="{Binding Title, Mode=OneWay}" FontWeight="SemiBold" />
+                                            <Run Text="{Binding Load, Mode=OneWay}" Foreground="{StaticResource Muted}" />
+                                        </TextBlock>
+                                        <TextBlock Text="{Binding Subtitle}" FontSize="11" Foreground="{StaticResource Muted}" HorizontalAlignment="Center" />
+                                        <ProgressBar Value="{Binding Ratio, Mode=OneWay}" Margin="0,4,0,0">
+                                            <ProgressBar.Style>
+                                                <Style TargetType="ProgressBar" BasedOn="{StaticResource Meter}">
+                                                    <Setter Property="Foreground" Value="{StaticResource Success}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Level}" Value="Ok">
+                                                            <Setter Property="Foreground" Value="{StaticResource Warning}" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding Level}" Value="Over">
+                                                            <Setter Property="Foreground" Value="{StaticResource Danger}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </ProgressBar.Style>
+                                        </ProgressBar>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </Grid>
+
+                    <Grid>
+                        <TextBlock Text="Aucun prévisionnel ni temps saisi sur cette période. Ajoutez un prévisionnel à gauche."
+                                   Style="{StaticResource Hint}" Margin="0,16" HorizontalAlignment="Center"
+                                   Visibility="{Binding HasRows, Converter={x:Static views:Converters.InverseBoolToVisible}}" />
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <ItemsControl ItemsSource="{Binding Rows}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="150" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel VerticalAlignment="Center" Margin="0,0,6,0">
+                                                <TextBlock Text="{Binding Project}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Project}" />
+                                                <TextBlock Text="{Binding Total}" FontSize="11" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                            <ItemsControl Grid.Column="1" ItemsSource="{Binding Cells}" ItemTemplate="{StaticResource CellTemplate}">
+                                                <ItemsControl.ItemsPanel>
+                                                    <ItemsPanelTemplate>
+                                                        <UniformGrid Rows="1" />
+                                                    </ItemsPanelTemplate>
+                                                </ItemsControl.ItemsPanel>
+                                            </ItemsControl>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Grid>
+                </DockPanel>
+            </Border>
+        </DockPanel>
+    </Grid>
+</UserControl>

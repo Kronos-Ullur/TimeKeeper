@@ -11,7 +11,13 @@
                         <TextBox Text="{Binding WorkDayStart}" Width="60" />
                         <TextBlock Text="à" VerticalAlignment="Center" Margin="8,0,6,0" />
                         <TextBox Text="{Binding WorkDayEnd}" Width="60" />
+                        <TextBlock Text="· journée complète :" VerticalAlignment="Center" Margin="16,0,6,0" />
+                        <TextBox Text="{Binding DailyTargetHours}" Width="45" />
+                        <TextBlock Text="h" VerticalAlignment="Center" Margin="6,0,0,0" />
                     </StackPanel>
+                    <CheckBox IsChecked="{Binding AutoBalanceDay}" Margin="0,8,0,0"
+                              Content="En fin de journée, si le total diffère de la journée complète, répartir le temps au prorata des projets travaillés"
+                              ToolTip="À l'heure de fin (chronomètre arrêté), chaque saisie du jour est ajustée pour que le total fasse la journée complète : chaque projet garde son pourcentage. Les temps déjà envoyés sont corrigés dans les outils." />
                     <TextBlock Text="Jours travaillés" Style="{StaticResource Label}" />
                     <ItemsControl ItemsSource="{Binding Days}">
                         <ItemsControl.ItemsPanel>

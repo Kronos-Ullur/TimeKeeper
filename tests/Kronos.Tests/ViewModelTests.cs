@@ -75,7 +75,8 @@ public sealed class TodayViewModelTests : IDisposable
         _entries = new TimeEntryService(s, s, _clock);
         var timer = _timer = new TimerService(s, s, _entries, _clock);
         var picker = new WorkItemPickerViewModel(new WorkItemService(s, s, new FakeConnectorFactory(new FakeConnector()), _clock), s);
-        _vm = new TodayViewModel(s, _entries, timer, picker, _clock, new ImmediateDispatcher(), _dialogs);
+        _vm = new TodayViewModel(s, _entries, timer, picker, _clock, new ImmediateDispatcher(), _dialogs,
+            new DayBalanceService(s, _entries, timer, s, s, _clock));
     }
 
     public void Dispose() => _db.Dispose();
@@ -222,6 +223,20 @@ public sealed class TodayViewModelTests : IDisposable
 
         _vm.CancelEditCommand.Execute(null);
         Assert.Empty(_vm.EditHistory);
+    }
+
+    [Fact]
+    public async Task Picker_keeps_selected_ticket_when_search_no_longer_lists_it()
+    {
+        var item = new WorkItem { ConnectorId = ConnectorConfig.LocalId, ExternalId = "LOC-9", Title = "Recette", Project = "Run" };
+        await _db.Store.SaveWorkItemsAsync([item]);
+        await _vm.Picker.SelectAsync(item.Key);
+
+        _vm.Picker.SearchText = "introuvable";
+        await _vm.Picker.LoadAsync();
+
+        Assert.Equal(item.Key, _vm.Picker.Selected?.Key);
+        Assert.Contains(_vm.Picker.Results, r => r.Key == item.Key);
     }
 
     [Fact]

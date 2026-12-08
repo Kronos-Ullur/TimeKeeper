@@ -216,6 +216,18 @@ public sealed class EntryChange
     public string Description { get; set; } = "";
 }
 
+/// <summary>Charge prévue (prévisionnel) sur un projet pour un jour donné.</summary>
+public sealed class PlannedLoad
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Project { get; set; } = "";
+
+    /// <summary>Jour planifié.</summary>
+    public DateOnly Date { get; set; }
+    public TimeSpan Planned { get; set; }
+    public string Note { get; set; } = "";
+}
+
 public sealed class DetectedMeeting
 {
     public Guid Id { get; set; } = Guid.NewGuid();
@@ -297,6 +309,15 @@ public sealed class KronosSettings
 
     /// <summary>Durée de verrouillage de session au-delà de laquelle on signale un timer resté actif.</summary>
     public int IdleWarningMinutes { get; set; } = 15;
+
+    /// <summary>Temps disponible par jour ouvré pour le plan de charge (1 j = cette durée).</summary>
+    public double DailyCapacityHours { get; set; } = 7;
+
+    /// <summary>Durée d'une journée complète : cible de la répartition de fin de journée.</summary>
+    public double DailyTargetHours { get; set; } = 8;
+
+    /// <summary>En fin de journée, ramener le total du jour à <see cref="DailyTargetHours"/> au prorata des projets.</summary>
+    public bool AutoBalanceDay { get; set; } = true;
 
     public bool StartWithWindows { get; set; }
 

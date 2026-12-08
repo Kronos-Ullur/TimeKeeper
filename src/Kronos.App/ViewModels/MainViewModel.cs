@@ -14,7 +14,7 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly SyncService _sync;
 
     public MainViewModel(ITimeEntryRepository store, IConnectorRepository connectorStore, SyncService sync, IUiDispatcher ui,
-        TodayViewModel today, HistoryViewModel history, MeetingsViewModel meetings, AiSessionsViewModel aiSessions, ConnectorsViewModel connectors,
+        TodayViewModel today, HistoryViewModel history, WorkloadViewModel workload, MeetingsViewModel meetings, AiSessionsViewModel aiSessions, ConnectorsViewModel connectors,
         MicrosoftGraphViewModel microsoft365, SettingsViewModel settings)
     {
         _store = store;
@@ -22,6 +22,7 @@ public sealed partial class MainViewModel : ObservableObject
         _sync = sync;
         Today = today;
         History = history;
+        Workload = workload;
         Meetings = meetings;
         AiSessions = aiSessions;
         Connectors = connectors;
@@ -38,6 +39,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     public TodayViewModel Today { get; }
     public HistoryViewModel History { get; }
+    public WorkloadViewModel Workload { get; }
     public MeetingsViewModel Meetings { get; }
     public AiSessionsViewModel AiSessions { get; }
     public ConnectorsViewModel Connectors { get; }
@@ -55,6 +57,7 @@ public sealed partial class MainViewModel : ObservableObject
         await AiSessions.Picker.LoadAsync();
         await Today.LoadAsync();
         await History.LoadAsync();
+        await Workload.LoadAsync();
         await Meetings.LoadAsync();
         await AiSessions.LoadAsync();
         await Connectors.LoadAsync();
@@ -90,11 +93,12 @@ public sealed partial class MainViewModel : ObservableObject
         if (result.Synced > 0 || result.Failed > 0) await Today.LoadAsync();
     }
 
+    /// <summary>Index des onglets de la fenêtre principale (ordre de MainWindow.xaml).</summary>
     public void Navigate(NotificationTarget target) => SelectedTab = target switch
     {
         NotificationTarget.History => 1,
-        NotificationTarget.Meetings => 2,
-        NotificationTarget.AiSessions => 3,
+        NotificationTarget.Meetings => 3,
+        NotificationTarget.AiSessions => 4,
         _ => 0,
     };
 }

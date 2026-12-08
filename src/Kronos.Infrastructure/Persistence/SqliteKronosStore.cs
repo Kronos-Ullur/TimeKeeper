@@ -10,11 +10,12 @@ namespace Kronos.Infrastructure.Persistence;
 /// <summary>Base SQLite locale : source de vérité, utilisable sans réseau.</summary>
 public sealed class SqliteKronosStore :
     ITimeEntryRepository, IWorkItemRepository, IConnectorRepository, IMeetingRepository, IAiSessionRepository,
-    ISettingsStore, IRuntimeStateStore, IAlertLog
+    IWorkloadRepository, ISettingsStore, IRuntimeStateStore, IAlertLog
 {
     private const string SettingsKey = "settings";
     private const string RunningTimerKey = "runtime.timer";
     private const string LastCallSyncKey = "runtime.lastCallSync";
+    private const string LastBalancedDayKey = "runtime.lastBalancedDay";
 
     /// <summary>Types numériques de la v1 → identifiants de descripteurs.</summary>
     private static readonly string[] LegacyKinds = ["", "jira", "azure-devops", "kantree", "zoho-projects"];
@@ -93,6 +94,37 @@ public sealed class SqliteKronosStore :
                 id TEXT PRIMARY KEY, entry_id TEXT NOT NULL, at TEXT NOT NULL, kind INTEGER NOT NULL, description TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS ix_entry_history_entry ON entry_history(entry_id, at);
             """);
+
+        // v9 : plan de charge (prévisionnel par projet et par jour)
+        Exec(c, """
+            CREATE TABLE IF NOT EXISTS planned_loads (
+                id TEXT PRIMARY KEY, project TEXT NOT NULL, date TEXT NOT NULL, planned_s INTEGER NOT NULL, note TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS ix_planned_loads_date ON planned_loads(date);
+            """);
+
+        HideForeignAzureDevOpsItems(c);
+    }
+
+    /// <summary>
+    /// Azure DevOps : un ticket d'un autre projet de la même organisation a pu être mis en cache sous chaque connecteur
+    /// (recherche par numéro non filtrée). On ne le propose plus que sous le connecteur de son projet ; la ligne est
+    /// conservée pour les saisies qui y font référence.
+    /// </summary>
+    private static void HideForeignAzureDevOpsItems(SqliteConnection c)
+    {
+        var projects = new List<(string Id, string Project)>();
+        using (var read = Command(c, "SELECT id, project FROM connectors WHERE type = 'azure-devops'"))
+        using (var r = read.ExecuteReader())
+            while (r.Read()) projects.Add((r.GetString(0), Uri.UnescapeDataString(r.GetString(1).Trim())));
+
+        foreach (var (id, project) in projects)
+        {
+            if (project.Length == 0) continue;
+            using var hide = Command(c,
+                "UPDATE work_items SET active = 0 WHERE connector_id = $c AND active = 1 AND project <> '' AND lower(project) <> lower($p)",
+                ("$c", id), ("$p", project));
+            hide.ExecuteNonQuery();
+        }
     }
 
     private static void AddColumnIfMissing(SqliteConnection c, string table, string column, string definition)
@@ -358,6 +390,27 @@ public sealed class SqliteKronosStore :
         ("$a", (long)a.Active.TotalSeconds), ("$f", a.Folder), ("$b", a.Branch), ("$t", a.Title), ("$h", a.TicketHint),
         ("$st", (int)a.Status), ("$te", a.TimeEntryId?.ToString()));
 
+    // ---------- Plan de charge ----------
+
+    public Task<IReadOnlyList<PlannedLoad>> GetPlannedLoadsAsync(DateOnly from, DateOnly to) =>
+        QueryAsync("SELECT id, project, date, planned_s, note FROM planned_loads WHERE date >= $f AND date <= $t ORDER BY date, project",
+            r => new PlannedLoad
+            {
+                Id = Guid.Parse(r.GetString(0)),
+                Project = r.GetString(1),
+                Date = DateOnly.ParseExact(r.GetString(2), "yyyy-MM-dd", CultureInfo.InvariantCulture),
+                Planned = TimeSpan.FromSeconds(r.GetInt64(3)),
+                Note = r.GetString(4),
+            }, ("$f", D(from)), ("$t", D(to)));
+
+    public Task SavePlannedLoadAsync(PlannedLoad p) => ExecAsync("""
+        INSERT INTO planned_loads (id, project, date, planned_s, note) VALUES ($id,$p,$d,$s,$n)
+        ON CONFLICT(id) DO UPDATE SET project=$p, date=$d, planned_s=$s, note=$n
+        """,
+        ("$id", p.Id.ToString()), ("$p", p.Project), ("$d", D(p.Date)), ("$s", (long)p.Planned.TotalSeconds), ("$n", p.Note));
+
+    public Task DeletePlannedLoadAsync(Guid id) => ExecAsync("DELETE FROM planned_loads WHERE id = $id", ("$id", id.ToString()));
+
     // ---------- Paramètres & alertes ----------
 
     public async Task<KronosSettings> GetSettingsAsync()
@@ -390,6 +443,13 @@ public sealed class SqliteKronosStore :
             : null;
 
     public Task SetLastCallSyncAsync(DateTime value) => SetValueAsync(LastCallSyncKey, T(value)!);
+
+    public async Task<DateOnly?> GetLastBalancedDayAsync() =>
+        await GetValueAsync(LastBalancedDayKey) is { Length: > 0 } s
+            ? DateOnly.ParseExact(s, "yyyy-MM-dd", CultureInfo.InvariantCulture)
+            : null;
+
+    public Task SetLastBalancedDayAsync(DateOnly day) => SetValueAsync(LastBalancedDayKey, D(day));
 
     private async Task<string?> GetValueAsync(string key)
     {

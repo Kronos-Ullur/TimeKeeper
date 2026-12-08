@@ -10,3 +10,4 @@ public partial class AiSessionsView : UserControl { public AiSessionsView() => I
 public partial class ConnectorsView : UserControl { public ConnectorsView() => InitializeComponent(); }
 public partial class SettingsView : UserControl { public SettingsView() => InitializeComponent(); }
 public partial class MicrosoftGraphView : UserControl { public MicrosoftGraphView() => InitializeComponent(); }
+public partial class WorkloadView : UserControl { public WorkloadView() => InitializeComponent(); }

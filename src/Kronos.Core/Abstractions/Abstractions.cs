@@ -64,6 +64,15 @@ public interface IAiSessionRepository
     Task SaveAiSessionAsync(AiSession session);
 }
 
+/// <summary>Plan de charge : charges prévues par projet et par jour.</summary>
+public interface IWorkloadRepository
+{
+    /// <summary>Charges prévues du <paramref name="from"/> au <paramref name="to"/> (inclus).</summary>
+    Task<IReadOnlyList<PlannedLoad>> GetPlannedLoadsAsync(DateOnly from, DateOnly to);
+    Task SavePlannedLoadAsync(PlannedLoad load);
+    Task DeletePlannedLoadAsync(Guid id);
+}
+
 /// <summary>Historique local d'un agent d'IA, lu de façon incrémentale.</summary>
 public interface IAiActivitySource
 {
@@ -90,6 +99,10 @@ public interface IRuntimeStateStore
     Task SetRunningTimerAsync(RunningTimer? timer);
     Task<DateTime?> GetLastCallSyncAsync();
     Task SetLastCallSyncAsync(DateTime value);
+
+    /// <summary>Dernier jour traité par la répartition de fin de journée.</summary>
+    Task<DateOnly?> GetLastBalancedDayAsync();
+    Task SetLastBalancedDayAsync(DateOnly day);
 }
 
 public interface IAlertLog

@@ -35,6 +35,7 @@ public sealed class BackgroundAgent : IDisposable
     private readonly ICallHistorySource _history;
     private readonly MeetingService _meetings;
     private readonly AiSessionService _ai;
+    private readonly DayBalanceService _balance;
     private readonly IAiActivitySource _aiSource;
     private readonly IAiSessionRepository _aiStore;
     private readonly INotifier _notifier;
@@ -60,7 +61,7 @@ public sealed class BackgroundAgent : IDisposable
         IWorkItemRepository workItems, IAlertLog alerts, TimerService timer, SyncService sync, TimeEntryService entries,
         MeetingTracker tracker, IMeetingDetector detector, IDetectionModeProvider mode, ICallHistorySource history,
         MeetingService meetings, AiSessionService ai, IAiActivitySource aiSource, IAiSessionRepository aiStore,
-        INotifier notifier, IClock clock, MainViewModel vm, IUiDispatcher ui)
+        DayBalanceService balance, INotifier notifier, IClock clock, MainViewModel vm, IUiDispatcher ui)
     {
         _settings = settings;
         _runtime = runtime;
@@ -76,6 +77,7 @@ public sealed class BackgroundAgent : IDisposable
         _history = history;
         _meetings = meetings;
         _ai = ai;
+        _balance = balance;
         _aiSource = aiSource;
         _aiStore = aiStore;
         _notifier = notifier;
@@ -115,6 +117,7 @@ public sealed class BackgroundAgent : IDisposable
                 _lastMinute = now;
                 CheckReminder(settings, now);
                 await CheckAlertsAsync(settings, now);
+                await BalanceEndedDaysAsync();
             }
 
             if (_syncRequested || now - _lastSync >= SyncInterval)
@@ -283,6 +286,16 @@ public sealed class BackgroundAgent : IDisposable
             _notifier.Notify("Kronos — saisie des temps", alert.Message,
                 alert.Kind == AlertKind.NoTimeYesterday ? NotificationTarget.History : NotificationTarget.Today);
         }
+    }
+
+    /// <summary>Fin de journée : ramène le total du jour à la durée cible, au prorata des projets travaillés.</summary>
+    private async Task BalanceEndedDaysAsync()
+    {
+        var done = await _balance.RunEndOfDayAsync();
+        if (done.Count == 0) return;
+        _notifier.Notify("Journée répartie",
+            done.Count == 1 ? done[0].Describe() : string.Join("\n", done.Select(d => d.Describe())),
+            NotificationTarget.Today);
     }
 
     private void OnSessionSwitch(object? sender, SessionSwitchEventArgs e)

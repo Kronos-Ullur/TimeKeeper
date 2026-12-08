@@ -116,14 +116,16 @@ public sealed partial class TodayViewModel : ObservableObject
     private readonly TimerService _timer;
     private readonly IClock _clock;
     private readonly IDialogService _dialogs;
+    private readonly DayBalanceService _balance;
     private (DateTime Locked, DateTime Unlocked)? _idle;
     private List<TimeEntry> _dayEntries = [];
     /// <summary>Minutes du chronomètre déjà comptées dans les camemberts (-1 : chronomètre absent du jour affiché).</summary>
     private long _summaryMinutes = -1;
 
     public TodayViewModel(ITimeEntryRepository store, TimeEntryService entries, TimerService timer, WorkItemPickerViewModel picker,
-        IClock clock, IUiDispatcher ui, IDialogService dialogs)
+        IClock clock, IUiDispatcher ui, IDialogService dialogs, DayBalanceService balance)
     {
+        _balance = balance;
         _store = store;
         _entries = entries;
         _timer = timer;
@@ -160,6 +162,11 @@ public sealed partial class TodayViewModel : ObservableObject
     [ObservableProperty] private string _idleText = "";
     [ObservableProperty] private bool _isEditing;
     [ObservableProperty] private string _editingTitle = "";
+
+    /// <summary>Le total du jour affiché diffère de la journée cible : la répartition est proposée.</summary>
+    [ObservableProperty] private bool _canBalance;
+    [ObservableProperty] private string _balanceLabel = "";
+    [ObservableProperty] private string _balanceTooltip = "";
     private TimeEntry? _editing;
 
     public string DayTitle => Day.Date == _clock.Now.Date ? "Aujourd'hui" : Day.ToString("dddd d MMMM");
@@ -176,8 +183,14 @@ public sealed partial class TodayViewModel : ObservableObject
         var list = await _store.GetEntriesAsync(day, day);
         Entries.Clear();
         foreach (var e in list.OrderBy(e => e.Start ?? e.UpdatedAt)) Entries.Add(new EntryRow(e));
-        DayTotal = DurationParser.Format(ReportService.Sum(list));
+        var total = ReportService.Sum(list);
+        DayTotal = DurationParser.Format(total);
         _dayEntries = list.ToList();
+        var target = await _balance.GetTargetAsync();
+        CanBalance = list.Count > 0 && total != target;
+        BalanceLabel = $"⚖ Ramener à {DurationParser.Format(target)}";
+        BalanceTooltip = $"Ajuste chaque saisie du jour au prorata pour que la journée fasse {DurationParser.Format(target)} : " +
+                         "chaque projet garde son pourcentage. Fait automatiquement en fin de journée.";
         UpdateTimerState();
     }
 
@@ -360,6 +373,24 @@ public sealed partial class TodayViewModel : ObservableObject
 
     [RelayCommand]
     private Task RetryAsync(EntryRow? row) => row is null ? Task.CompletedTask : _entries.RetryAsync(row.Entry.Id);
+
+    /// <summary>Répartition manuelle du jour affiché (la même que celle faite automatiquement en fin de journée).</summary>
+    [RelayCommand]
+    private async Task BalanceDayAsync()
+    {
+        var day = DateOnly.FromDateTime(Day);
+        var target = await _balance.GetTargetAsync();
+        var running = _timer.Current is { } t && DateOnly.FromDateTime(t.StartedAt) == day
+            ? "\n\nLe chronomètre en cours n'est pas compté : arrêtez-le d'abord pour l'inclure."
+            : "";
+        if (!_dialogs.Confirm($"Ramener la journée du {day:dd/MM} de {DayTotal} à {DurationParser.Format(target)} ?\n\n" +
+                              "Chaque saisie est ajustée au prorata : chaque projet garde son pourcentage de la journée. " +
+                              $"Les temps déjà envoyés seront corrigés dans les outils.{running}"))
+            return;
+        var result = await _balance.BalanceAsync(day);
+        Message = result?.Describe() ?? "Rien à répartir.";
+        await LoadAsync();
+    }
 
     [RelayCommand] private void PreviousDay() => Day = Day.AddDays(-1);
     [RelayCommand] private void NextDay() => Day = Day.AddDays(1);

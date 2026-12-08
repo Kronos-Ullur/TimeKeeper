@@ -22,7 +22,17 @@ public sealed class AzureDevOpsConnector(HttpClient http, ConnectorConfig config
 
     protected override AuthenticationHeaderValue Authorization => Basic("", Config.Secret);
 
-    private string ProjectSegment => Uri.EscapeDataString(Config.Project.Trim());
+    private string ProjectSegment => Uri.EscapeDataString(ProjectName);
+
+    /// <summary>Nom du projet, même s'il a été saisi encodé (« Orano%20Audit5S »).</summary>
+    private string ProjectName => Uri.UnescapeDataString(Config.Project.Trim());
+
+    /// <summary>
+    /// Les identifiants de work items sont uniques dans toute l'organisation : plusieurs connecteurs (un par projet) sur la
+    /// même organisation verraient sinon chacun le même ticket, mis en cache une fois par connecteur.
+    /// </summary>
+    private bool BelongsToProject(RemoteWorkItem item) =>
+        string.Equals(item.Project, ProjectName, StringComparison.OrdinalIgnoreCase);
 
     protected override async Task CheckAccessAsync(CancellationToken ct) =>
         await SendAsync(HttpMethod.Get, $"{BaseUrl}/_apis/projects/{ProjectSegment}?{Api}", null, ct);
@@ -40,7 +50,7 @@ public sealed class AzureDevOpsConnector(HttpClient http, ConnectorConfig config
         var trimmed = text.TrimStart('#');
         if (int.TryParse(trimmed, NumberStyles.None, CultureInfo.InvariantCulture, out var id))
         {
-            try { return await GetItemsAsync([id], ct); }
+            try { return (await GetItemsAsync([id], ct)).Where(BelongsToProject).ToList(); }
             catch (ConnectorException) { return []; }
         }
         return await WiqlAsync($"""
@@ -140,7 +150,7 @@ public sealed class AzureDevOpsConnector(HttpClient http, ConnectorConfig config
     {
         var id = w["id"]!.GetValue<int>().ToString(CultureInfo.InvariantCulture);
         var f = w["fields"];
-        var project = f?["System.TeamProject"]?.GetValue<string>() ?? Config.Project;
+        var project = f?["System.TeamProject"]?.GetValue<string>() ?? ProjectName;
         return new RemoteWorkItem(
             id,
             f?["System.Title"]?.GetValue<string>() ?? "",

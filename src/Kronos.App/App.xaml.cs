@@ -52,6 +52,7 @@ public partial class App : Application
         services.AddSingleton<IRuntimeStateStore>(sp => sp.GetRequiredService<SqliteKronosStore>());
         services.AddSingleton<IAlertLog>(sp => sp.GetRequiredService<SqliteKronosStore>());
         services.AddSingleton<IAiSessionRepository>(sp => sp.GetRequiredService<SqliteKronosStore>());
+        services.AddSingleton<IWorkloadRepository>(sp => sp.GetRequiredService<SqliteKronosStore>());
 
         // Outils de gestion de projet : registre de descripteurs
         services.AddSingleton<IConnectorRegistry>(sp => new ConnectorRegistry(ConnectorRegistry.BuiltIn(sp.GetRequiredService<HttpClient>())));
@@ -84,6 +85,8 @@ public partial class App : Application
         services.AddSingleton<MeetingService>();
         services.AddSingleton<MeetingTracker>();
         services.AddSingleton<AiSessionService>();
+        services.AddSingleton<WorkloadService>();
+        services.AddSingleton<DayBalanceService>();
 
         // Interface
         services.AddSingleton<IDialogService, WpfDialogService>();
@@ -94,6 +97,7 @@ public partial class App : Application
         services.AddTransient<WorkItemPickerViewModel>(); // une instance par écran
         services.AddSingleton<TodayViewModel>();
         services.AddSingleton<HistoryViewModel>();
+        services.AddSingleton<WorkloadViewModel>();
         services.AddSingleton<MeetingsViewModel>();
         services.AddSingleton<AiSessionsViewModel>();
         services.AddSingleton<ConnectorsViewModel>();

@@ -40,6 +40,8 @@ public sealed partial class SettingsViewModel(ISettingsStore store, IStartupRegi
 
     [ObservableProperty] private string _workDayStart = "";
     [ObservableProperty] private string _workDayEnd = "";
+    [ObservableProperty] private string _dailyTargetHours = "";
+    [ObservableProperty] private bool _autoBalanceDay;
     [ObservableProperty] private bool _remindersEnabled;
     [ObservableProperty] private string _reminderInterval = "";
     [ObservableProperty] private bool _teamsDetectionEnabled;
@@ -62,6 +64,8 @@ public sealed partial class SettingsViewModel(ISettingsStore store, IStartupRegi
         var s = await store.GetSettingsAsync();
         WorkDayStart = s.WorkDayStart.ToString("HH:mm");
         WorkDayEnd = s.WorkDayEnd.ToString("HH:mm");
+        DailyTargetHours = s.DailyTargetHours.ToString("0.##", CultureInfo.CurrentCulture);
+        AutoBalanceDay = s.AutoBalanceDay;
         RemindersEnabled = s.RemindersEnabled;
         ReminderInterval = s.ReminderIntervalMinutes.ToString(CultureInfo.CurrentCulture);
         TeamsDetectionEnabled = s.TeamsDetectionEnabled;
@@ -92,6 +96,12 @@ public sealed partial class SettingsViewModel(ISettingsStore store, IStartupRegi
             !TimeOnly.TryParse(WorkDayEnd, CultureInfo.CurrentCulture, out var end) || end <= start)
         {
             Message = "Horaires invalides (format HH:mm, fin après début).";
+            return;
+        }
+        if (!double.TryParse(DailyTargetHours.Replace('.', ','), NumberStyles.Float, CultureInfo.GetCultureInfo("fr-FR"), out var target) ||
+            target <= 0 || target > 24)
+        {
+            Message = "Durée de la journée : un nombre d'heures entre 0 et 24 (ex. 8 ou 7,5).";
             return;
         }
         if (!int.TryParse(ReminderInterval, out var interval) || interval < 5)
@@ -127,6 +137,8 @@ public sealed partial class SettingsViewModel(ISettingsStore store, IStartupRegi
         var s = await store.GetSettingsAsync(); // conserve la section Microsoft 365, gérée par son propre écran
         s.WorkDayStart = start;
         s.WorkDayEnd = end;
+        s.DailyTargetHours = target;
+        s.AutoBalanceDay = AutoBalanceDay;
         s.WorkingDays = Days.Where(d => d.IsChecked).Select(d => d.Day).ToList();
         s.RemindersEnabled = RemindersEnabled;
         s.ReminderIntervalMinutes = interval;
